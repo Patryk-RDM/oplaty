@@ -296,17 +296,23 @@ export function stanTerminu(r) {
 
 // ---------------------------------------------------------------- statystyki
 /** Zestawienie wydatków za rok: miesiące (zapłacone + zaplanowane), grupy, pozycje, porównanie z rokiem poprzednim. */
+/** Od kiedy liczyć statystyki (ustawienie wspólne; domyślnie 1 stycznia 2027). */
+export const statystykiOd = () => store.opcja('statystyki.od') || '2027-01-01';
+
 export function statystyki(rok) {
-  const h = store.all('historia').filter((x) => x.kwota && x.dataZaplaty);
+  const od = statystykiOd();
+  const h = store.all('historia').filter((x) => x.kwota && x.dataZaplaty && x.dataZaplaty >= od);
   const t = today();
   const biezacy = t.slice(0, 4);
+  const pierwszy = biezacy > od.slice(0, 4) ? biezacy : od.slice(0, 4);
   const zaplacone = Array(12).fill(0);
   const poprzedni = Array(12).fill(0);
   const plan = Array(12).fill(0);
   const grupy = new Map();
   const pozycje = new Map();
   const g = (k) => (grupy.has(k) ? grupy.get(k) : (grupy.set(k, { rok: 0, poprz: 0, poprzOkres: 0 }), grupy.get(k)));
-  const doMies = rok === biezacy ? +t.slice(5, 7) : 12; // porównanie tego samego okresu
+  // porównanie tego samego okresu; rok przyszły (np. 2027 oglądany w grudniu 2026) = 0 miesięcy za nami
+  const doMies = rok === biezacy ? +t.slice(5, 7) : rok > biezacy ? 0 : 12;
   for (const x of h) {
     const y = x.dataZaplaty.slice(0, 4);
     const m = +x.dataZaplaty.slice(5, 7) - 1;
@@ -321,9 +327,9 @@ export function statystyki(rok) {
       if (m < doMies) g(grupa).poprzOkres += x.kwota;
     }
   }
-  if (rok === biezacy) {
-    const odMies = +t.slice(5, 7) - 1;
-    for (const list of schedule(13).values()) {
+  if (rok >= biezacy) {
+    const odMies = rok === biezacy ? +t.slice(5, 7) - 1 : 0;
+    for (const list of schedule(25).values()) {
       for (const o of list) {
         if (o.date.slice(0, 4) !== rok) continue;
         const kp = kwotaPrognoza(o.p);
@@ -333,9 +339,9 @@ export function statystyki(rok) {
     }
   }
   const sum = (a, n = 12) => round2(a.slice(0, n).reduce((s, v) => s + v, 0));
-  const lata = [...new Set([biezacy, ...h.map((x) => x.dataZaplaty.slice(0, 4))])].sort().reverse();
+  const lata = [...new Set([pierwszy, ...h.map((x) => x.dataZaplaty.slice(0, 4))])].sort().reverse();
   return {
-    rok, lata, doMies,
+    rok, lata, doMies, od, pierwszy, przyszly: rok > biezacy,
     zaplacone: zaplacone.map(round2), poprzedni: poprzedni.map(round2), plan: plan.map(round2),
     sumaRok: sum(zaplacone), sumaPlan: sum(plan), sumaPoprz: sum(poprzedni), sumaPoprzOkres: sum(poprzedni, doMies),
     grupy: [...grupy.entries()].map(([k, v]) => ({ grupa: k, rok: round2(v.rok), poprz: round2(v.poprz) }))

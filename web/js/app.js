@@ -3,7 +3,7 @@ import { store } from './store.js';
 import { gsync } from './gsync.js';
 import {
   markPaid, rollAutomatic, monthlyCost, groups, groupsArch, grupaArch, agenda, schedule, buildIcs, nextRentRow, months,
-  MODULY, modulWlaczony, szacunek, kwotaPrognoza, stronaFirmy, statystyki, SZABLONY_TERMINOW, stanTerminu, oknoTerminu,
+  MODULY, modulWlaczony, statystykiOd, szacunek, kwotaPrognoza, stronaFirmy, statystyki, SZABLONY_TERMINOW, stanTerminu, oknoTerminu,
 } from './logic.js';
 import {
   CYKLE, esc, uid, today, fmtDate, fmtMonth, fmtMoney, relDays, daysUntil, parseNum, round2, debounce, addMonths,
@@ -385,6 +385,12 @@ function vUstawienia() {
   </div>` : ''}
 
   <div class="card pad stack">
+    <h3 style="margin:0">Statystyki</h3>
+    ${field('Licz statystyki od', `<input type="date" id="statOd" value="${statystykiOd()}">`)}
+    <p class="small muted" style="margin:0">Zapłaty sprzed tej daty zostają w historii płatności, ale nie wchodzą do statystyk.</p>
+  </div>
+
+  <div class="card pad stack">
     <h3 style="margin:0">Dane</h3>
     <div class="toolbar" style="margin:0">
       <button class="btn" data-act="import">Importuj JSON</button>
@@ -495,19 +501,23 @@ const MIES_PELNE = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec'
 
 function vStatystyki() {
   const biez = today().slice(0, 4);
-  if (!ui.rok) ui.rok = biez;
+  const odRok = statystykiOd().slice(0, 4);
+  if (!ui.rok || ui.rok < odRok) ui.rok = biez > odRok ? biez : odRok;
   const st = statystyki(ui.rok);
-  const czyBiez = ui.rok === biez;
-  const srednio = st.doMies ? round2(st.sumaRok / st.doMies) : 0;
+  const czyBiez = ui.rok >= biez; // rok bieżący albo przyszły – pokazujemy też plan
+  const srednio = st.doMies ? round2(st.sumaRok / st.doMies) : null;
+  const przedStartem = today() < st.od;
   const zm = st.sumaPoprzOkres ? Math.round(((st.sumaRok - st.sumaPoprzOkres) / st.sumaPoprzOkres) * 100) : null;
   const legenda = `<div class="legenda"><span><i class="sw zapl"></i>zapłacone</span>${czyBiez ? '<span><i class="sw plan"></i>zaplanowane (do końca roku)</span>' : ''}
     ${st.sumaPoprz ? `<span><i class="sw poprz"></i>${+ui.rok - 1} (ten sam miesiąc)</span>` : ''}</div>`;
   const pct = (a, b) => (b ? `${a >= b ? '+' : ''}${Math.round(((a - b) / b) * 100)}%` : '—');
   return `
   <div class="toolbar"><div class="chips">${st.lata.map((r) => `<button class="chip ${r === ui.rok ? 'on' : ''}" data-act="rok" data-id="${r}">${r}</button>`).join('')}</div></div>
+  ${przedStartem ? `<div class="card pad archiwum"><div style="flex:1"><b>Statystyki ruszają ${fmtDate(st.od)}</b>
+    <div class="small muted">Od tego dnia liczone są wszystkie zapłaty. Do tego czasu widać prognozę na ${ui.rok} z harmonogramu. Datę początku zmienisz w Ustawieniach.</div></div></div>` : ''}
   <div class="stats">
-    <div class="card stat"><div class="lbl">Zapłacono w ${ui.rok}</div><div class="val">${fmtMoney(st.sumaRok)}</div><div class="sub">${czyBiez ? `do ${MIES_DOP[st.doMies - 1]}` : 'cały rok'}</div></div>
-    <div class="card stat"><div class="lbl">Średnio / miesiąc</div><div class="val">${fmtMoney(srednio)}</div><div class="sub">z ${st.doMies} mies.</div></div>
+    <div class="card stat"><div class="lbl">Zapłacono w ${ui.rok}</div><div class="val">${fmtMoney(st.sumaRok)}</div><div class="sub">${st.przyszly ? 'rok jeszcze się nie zaczął' : czyBiez ? `do ${MIES_DOP[st.doMies - 1]}` : 'cały rok'}</div></div>
+    <div class="card stat"><div class="lbl">Średnio / miesiąc</div><div class="val">${srednio === null ? '—' : fmtMoney(srednio)}</div><div class="sub">${st.doMies ? `z ${st.doMies} mies.` : 'brak zapłat'}</div></div>
     ${czyBiez ? `<div class="card stat"><div class="lbl">Prognoza na ${ui.rok}</div><div class="val">${fmtMoney(round2(st.sumaRok + st.sumaPlan))}</div><div class="sub">zapłacone + zaplanowane</div></div>` : ''}
     <div class="card stat"><div class="lbl">Zmiana r/r</div><div class="val">${zm === null ? '—' : `${zm > 0 ? '+' : ''}${zm}%`}</div><div class="sub">${zm === null ? `brak danych za ${+ui.rok - 1}` : `vs ${+ui.rok - 1}, ten sam okres`}</div></div>
   </div>
@@ -523,7 +533,7 @@ function vStatystyki() {
     <div><div class="section"><h2>Największe pozycje ${ui.rok}</h2></div>
       <div class="card">${st.pozycje.length ? `<ul class="list">${st.pozycje.map((x) => `<li class="row">${logo({ nazwa: x.nazwa, strona: store.all('platnosci').find((p) => p.nazwa === x.nazwa)?.strona })}<div class="body"><div class="t">${esc(x.nazwa)}</div></div><div class="r amt">${fmtMoney(x.suma)}</div></li>`).join('')}</ul>` : '<div class="empty">Brak zapłat w tym roku.</div>'}</div></div>
   </div>
-  <p class="small muted">Liczone z historii zapłat w aplikacji${st.odKiedy ? ` (od ${fmtDate(st.odKiedy)})` : ''} – wcześniejsze opłaty z Excela nie mają historii. „Zaplanowane” to terminy z harmonogramu do końca roku.</p>`;
+  <p class="small muted">Liczone z historii zapłat w aplikacji od ${fmtDate(st.od)} (wcześniejsze zapłaty są w historii płatności, ale nie wchodzą do statystyk). „Zaplanowane” to terminy z harmonogramu do końca roku.</p>`;
 }
 
 const VIEWS = { pulpit: vPulpit, platnosci: vPlatnosci, harmonogram: vHarmonogram, terminy: vTerminy, statystyki: vStatystyki, wspoldzielone: vWspoldzielone, najem: vNajem, ustawienia: vUstawienia };
@@ -894,6 +904,7 @@ view.addEventListener('change', async (e) => {
     store.ustawOpcje('modul.' + m, t.checked ? '1' : '0');
     toast(t.checked ? `Włączono moduł: ${MODULY[m].nazwa}` : `Wyłączono moduł: ${MODULY[m].nazwa} (dane zachowane w archiwum)`);
   }
+  if (t.id === 'statOd' && t.value) { store.ustawOpcje('statystyki.od', t.value); ui.rok = ''; toast(`Statystyki liczone od ${fmtDate(t.value)}`); }
   if (t.id === 'tmAll') { ui.terminyWszystkie = t.checked; render(); }
   if (t.id === 'logoOn') { store.saveSettings({ logo: t.checked }); render(); }
   if (t.id === 'showOff') { ui.showOff = t.checked; $('#plist').innerHTML = pList(); }
