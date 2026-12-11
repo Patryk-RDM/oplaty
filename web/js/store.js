@@ -7,7 +7,7 @@ export const SCHEMA = {
     sheet: 'Platnosci',
     cols: [['id', 's'], ['grupa', 's'], ['nazwa', 's'], ['typ', 's'], ['kwota', 'n'], ['termin', 'd'], ['cykl', 's'],
       ['sposob', 's'], ['konto', 's'], ['odbiorca', 's'], ['rachunek', 's'], ['uwagi', 's'], ['koniec', 'd'],
-      ['aktywna', 'i'], ['strona', 's'], ['zm', 's'], ['usuniety', 'i']],
+      ['aktywna', 'i'], ['strona', 's'], ['zwrot', 'i'], ['zm', 's'], ['usuniety', 'i']],
   },
   historia: {
     sheet: 'Historia',

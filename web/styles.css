@@ -276,3 +276,4 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 6px; }
   .datebox { width: 42px; }
   .check { width: 34px; height: 34px; }
 }
+.przyciski { display: inline-flex; gap: 6px; flex-wrap: wrap; }

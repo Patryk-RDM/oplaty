@@ -106,7 +106,7 @@ export function monthlyCost(grupa) {
   let s = 0;
   for (const p of store.all('platnosci')) {
     const kp = kwotaPrognoza(p);
-    if (!czynna(p) || !kp || !months(p)) continue;
+    if (!czynna(p) || !kp || !months(p) || p.zwrot) continue; // zwracane przez firmę – nie są Twoim kosztem
     if (grupa && p.grupa !== grupa) continue;
     s += kp.k / months(p);
   }
@@ -301,7 +301,9 @@ export const statystykiOd = () => store.opcja('statystyki.od') || '2027-01-01';
 
 export function statystyki(rok) {
   const od = statystykiOd();
-  const h = store.all('historia').filter((x) => x.kwota && x.dataZaplaty && x.dataZaplaty >= od);
+  // opłaty zwracane przez firmę nie wchodzą do statystyk (także ich wcześniejsze zapłaty)
+  const zwrot = new Set(store.all('platnosci').filter((p) => p.zwrot).map((p) => p.id));
+  const h = store.all('historia').filter((x) => x.kwota && x.dataZaplaty && x.dataZaplaty >= od && !zwrot.has(x.platnoscId));
   const t = today();
   const biezacy = t.slice(0, 4);
   const pierwszy = biezacy > od.slice(0, 4) ? biezacy : od.slice(0, 4);
@@ -331,7 +333,7 @@ export function statystyki(rok) {
     const odMies = rok === biezacy ? +t.slice(5, 7) - 1 : 0;
     for (const list of schedule(25).values()) {
       for (const o of list) {
-        if (o.date.slice(0, 4) !== rok) continue;
+        if (o.date.slice(0, 4) !== rok || o.p.zwrot) continue;
         const kp = kwotaPrognoza(o.p);
         if (!kp) continue;
         plan[Math.max(odMies, +o.date.slice(5, 7) - 1)] += kp.k;
@@ -348,6 +350,7 @@ export function statystyki(rok) {
       .filter((x) => x.rok || x.poprz).sort((a, b) => b.rok - a.rok),
     pozycje: [...pozycje.entries()].map(([k, v]) => ({ nazwa: k, suma: round2(v) })).sort((a, b) => b.suma - a.suma).slice(0, 10),
     odKiedy: h.map((x) => x.dataZaplaty).sort()[0] || '',
+    zwrotNazwy: store.all('platnosci').filter((p) => p.zwrot).map((p) => p.nazwa),
   };
 }
 
@@ -374,4 +377,20 @@ export function stronaFirmy(p) {
   if (s) return s.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   const txt = `${p.nazwa || ''} ${p.odbiorca || ''}`;
   return STRONY.find(([re]) => re.test(txt))?.[1] || '';
+}
+
+/**
+ * Zmiana nazwy grupy: przenosi pozycje, wpisy historii i ustawienie archiwum.
+ * Nazwa istniejącej grupy = połączenie obu grup.
+ */
+export function zmienNazweGrupy(stara, nowa) {
+  nowa = nowa.trim();
+  if (!nowa || nowa === stara) return 0;
+  const poz = store.all('platnosci').filter((p) => p.grupa === stara);
+  const hist = store.all('historia').filter((h) => h.grupa === stara);
+  if (hist.length) store.upsert('historia', hist.map((h) => ({ ...h, grupa: nowa })), { silent: true });
+  if (store.opcja('grupa.arch.' + stara) === '1' && !store.opcja('grupa.arch.' + nowa)) store.ustawOpcje('grupa.arch.' + nowa, '1');
+  if (store.opcja('grupa.arch.' + stara) !== undefined) store.remove('ustawienia', 'grupa.arch.' + stara);
+  store.upsert('platnosci', poz.map((p) => ({ ...p, grupa: nowa })));
+  return poz.length;
 }

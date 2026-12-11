@@ -3,7 +3,7 @@ import { store } from './store.js';
 import { gsync } from './gsync.js';
 import {
   markPaid, rollAutomatic, monthlyCost, groups, groupsArch, grupaArch, agenda, schedule, buildIcs, nextRentRow, months,
-  MODULY, modulWlaczony, statystykiOd, szacunek, kwotaPrognoza, stronaFirmy, statystyki, SZABLONY_TERMINOW, stanTerminu, oknoTerminu,
+  MODULY, modulWlaczony, statystykiOd, zmienNazweGrupy, szacunek, kwotaPrognoza, stronaFirmy, statystyki, SZABLONY_TERMINOW, stanTerminu, oknoTerminu,
 } from './logic.js';
 import {
   CYKLE, esc, uid, today, fmtDate, fmtMonth, fmtMoney, relDays, daysUntil, parseNum, round2, debounce, addMonths,
@@ -201,7 +201,8 @@ function vPlatnosci() {
     <label class="inline small"><input type="checkbox" id="showOff" ${ui.showOff ? 'checked' : ''}> zakończone</label>
     <a class="btn sm" href="#/harmonogram">Harmonogram</a>
     <a class="btn sm" href="#/statystyki">Statystyki</a>
-    ${ui.grupa && ui.grupa !== ARCH ? `<button class="btn sm" data-act="grupa-archiwizuj" data-id="${esc(ui.grupa)}" title="Przenieś całą grupę do archiwum">Archiwizuj grupę</button>` : ''}
+    ${ui.grupa && ui.grupa !== ARCH ? `<button class="btn sm" data-act="grupa-nazwa" data-id="${esc(ui.grupa)}">Zmień nazwę grupy</button>
+      <button class="btn sm" data-act="grupa-archiwizuj" data-id="${esc(ui.grupa)}" title="Przenieś całą grupę do archiwum">Archiwizuj grupę</button>` : ''}
   </div>
   ${pilne()}
   <div id="plist">${pList()}</div>`;
@@ -223,7 +224,7 @@ function pList() {
     return `<li class="row gk ${p.aktywna && !arch ? '' : 'off'}" ${pasek(p.grupa)} data-act="edit-p" data-id="${p.id}">
       ${dateBox(p.termin, p.sposob === 'auto' && d < 0 ? 0 : d)}
       ${logo(p)}
-      <div class="body"><div class="t">${esc(p.nazwa)}</div><div class="s">${kropka(p.grupa)}<span class="kiedy ${p.aktywna && !arch && d < 0 && p.sposob !== 'auto' ? 'po' : ''}">${arch ? 'archiwum' : p.aktywna ? relDays(d) : 'zakończona'}</span> · ${esc(meta)}${p.typ === 'zadanie' ? ' <span class="pill">zadanie</span>' : ''}</div></div>
+      <div class="body"><div class="t">${esc(p.nazwa)}</div><div class="s">${kropka(p.grupa)}<span class="kiedy ${p.aktywna && !arch && d < 0 && p.sposob !== 'auto' ? 'po' : ''}">${arch ? 'archiwum' : p.aktywna ? relDays(d) : 'zakończona'}</span> · ${esc(meta)}${p.typ === 'zadanie' ? ' <span class="pill">zadanie</span>' : ''}${p.zwrot ? ' <span class="pill blue" title="zwracane przez firmę – poza statystykami">zwrot</span>' : ''}</div></div>
       <div class="r"><div class="amt">${kwotaHtml(p)}</div></div>
       ${p.aktywna && !arch ? `<button class="check" type="button" data-act="pay-p" data-id="${p.id}" title="Zapłacone">✓</button>` : ''}
     </li>`;
@@ -372,7 +373,8 @@ function vUstawienia() {
       const n = store.all('platnosci').filter((p) => p.grupa === g).length;
       const a = grupaArch(g);
       return `<div class="modul"><span>${kropka(g)}<b>${esc(g)}</b> <span class="muted small">– ${n} poz.${a ? ' · w archiwum' : ''}</span></span>
-        <button class="btn sm" data-act="${a ? 'grupa-przywroc' : 'grupa-archiwizuj'}" data-id="${esc(g)}">${a ? 'Przywróć' : 'Archiwizuj'}</button></div>`;
+        <span class="przyciski"><button class="btn sm" data-act="grupa-nazwa" data-id="${esc(g)}">Zmień nazwę</button>
+        <button class="btn sm" data-act="${a ? 'grupa-przywroc' : 'grupa-archiwizuj'}" data-id="${esc(g)}">${a ? 'Przywróć' : 'Archiwizuj'}</button></span></div>`;
     }).join('')}
     <label class="inline"><input type="checkbox" id="logoOn" ${s.logo === false ? '' : 'checked'}>
       Pokazuj ikonki firm przy opłatach (pobierane z serwisu ikon Google na podstawie strony firmy; przy braku – pierwsza litera nazwy)</label>
@@ -545,7 +547,7 @@ function vStatystyki() {
     <div><div class="section"><h2>Największe pozycje ${ui.rok}</h2></div>
       <div class="card">${st.pozycje.length ? `<ul class="list">${st.pozycje.map((x) => `<li class="row">${logo({ nazwa: x.nazwa, strona: store.all('platnosci').find((p) => p.nazwa === x.nazwa)?.strona })}<div class="body"><div class="t">${esc(x.nazwa)}</div></div><div class="r amt">${fmtMoney(x.suma)}</div></li>`).join('')}</ul>` : '<div class="empty">Brak zapłat w tym roku.</div>'}</div></div>
   </div>
-  <p class="small muted">Liczone z historii zapłat w aplikacji od ${fmtDate(st.od)} (wcześniejsze zapłaty są w historii płatności, ale nie wchodzą do statystyk). „Zaplanowane” to terminy z harmonogramu do końca roku.</p>`;
+  <p class="small muted">Liczone z historii zapłat w aplikacji od ${fmtDate(st.od)} (wcześniejsze zapłaty są w historii płatności, ale nie wchodzą do statystyk).${st.zwrotNazwy.length ? ` Pominięte jako zwracane przez firmę: ${esc(st.zwrotNazwy.join(', '))}.` : ''} „Zaplanowane” to terminy z harmonogramu do końca roku.</p>`;
 }
 
 const VIEWS = { platnosci: vPlatnosci, harmonogram: vHarmonogram, terminy: vTerminy, statystyki: vStatystyki, wspoldzielone: vWspoldzielone, najem: vNajem, ustawienia: vUstawienia };
@@ -570,6 +572,7 @@ function editPayment(p) {
     ${field('Strona firmy (do ikonki)', inp('strona', p.strona, `type="text" placeholder="${esc(stronaFirmy({ ...p, strona: '' }) || 'np. netflix.com')}" autocapitalize="off"`), 'wide')}
     ${field('Uwagi', `<textarea name="uwagi">${esc(p.uwagi)}</textarea>`, 'wide')}
     <label class="inline wide"><input type="checkbox" name="aktywna" ${p.aktywna ? 'checked' : ''}> aktywna</label>
+    <label class="inline wide"><input type="checkbox" name="zwrot" ${p.zwrot ? 'checked' : ''}> zwracane przez firmę – nie licz do statystyk ani kosztu stałego (termin i przypomnienia zostają)</label>
     <p class="small muted wide" style="margin:0">Puste pole kwoty = kwota zmienna (np. karta kredytowa, prąd) – podasz ją przy zapłacie, a prognozy użyją średniej. Strona firmy: puste = odgadnięta z nazwy, „-” = bez ikonki.</p>
   </div>
   ${hist.length ? `<div class="section"><h2>Historia (${hist.length})</h2></div><div class="table-wrap"><table class="t"><thead><tr><th>Termin</th><th>Zapłacono</th><th>Kwota</th><th></th></tr></thead>
@@ -676,6 +679,21 @@ function renewTermin(r) {
         uwagi: [notka, r.uwagi].filter(Boolean).join('\n') });
       toast(fd.koniec ? 'Termin zakończony' : `Zapisano nowy termin: ${fmtDate(fd.data)}`, () => store.upsert('terminy', r));
     });
+}
+
+function grupaNazwa(g) {
+  const inne = groups(true).filter((x) => x !== g);
+  dialog('Zmień nazwę grupy', `<div class="grid2">${field('Nowa nazwa', inp('nazwa', g, 'type="text" required autocomplete="off"'), 'wide')}</div>
+    <p class="small muted">Zmiana obejmie wszystkie pozycje grupy i ich historię zapłat (także w arkuszu na Dysku). Wpisanie nazwy innej istniejącej grupy połączy obie grupy.</p>`,
+  '<button type="button" class="btn" data-close>Anuluj</button><button class="btn primary" value="ok">Zapisz</button>', (act, fd) => {
+    const nowa = fd.nazwa.trim();
+    if (!nowa || nowa === g) return;
+    const n = zmienNazweGrupy(g, nowa);
+    if (ui.grupa === g) ui.grupa = nowa;
+    // przy połączeniu grup cofnięcie przeniosłoby też pozycje grupy docelowej – wtedy bez „Cofnij”
+    if (inne.includes(nowa)) toast(`Połączono z grupą „${nowa}” (${n} poz.)`);
+    else toast(`Zmieniono nazwę na „${nowa}” (${n} poz.)`, () => { zmienNazweGrupy(nowa, g); if (ui.grupa === nowa) ui.grupa = g; });
+  });
 }
 
 function grupaArchiwizuj(g) {
@@ -883,6 +901,7 @@ view.addEventListener('click', (e) => {
     case 'rok': ui.rok = id; return render();
     case 'pilne-all': ui.pilneWszystkie = !ui.pilneWszystkie; return render();
     case 'grupa-archiwizuj': return grupaArchiwizuj(id);
+    case 'grupa-nazwa': return grupaNazwa(id);
     case 'grupa-przywroc': store.ustawOpcje('grupa.arch.' + id, '0'); return toast(`Przywrócono grupę „${id}”`);
     case 'modul-on': store.ustawOpcje('modul.' + id, '1'); return toast(`Włączono moduł: ${MODULY[id].nazwa}`);
     case 'hide-banner': localStorage.setItem('oplaty.bezBanera', '1'); return render();
