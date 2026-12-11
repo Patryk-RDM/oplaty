@@ -1,7 +1,7 @@
 // Interfejs aplikacji „Opłaty i terminy”
 import { store } from './store.js';
 import { gsync } from './gsync.js';
-import { markPaid, rollAutomatic, monthlyCost, groups, agenda, schedule, buildIcs, nextRentRow, months } from './logic.js';
+import { markPaid, rollAutomatic, monthlyCost, groups, agenda, schedule, buildIcs, nextRentRow, months, MODULY, modulWlaczony } from './logic.js';
 import {
   CYKLE, esc, uid, today, fmtDate, fmtMonth, fmtMoney, relDays, daysUntil, parseNum, round2, debounce, addMonths,
 } from './util.js';
@@ -192,7 +192,16 @@ function vHarmonogram() {
     <div class="cols two">${html}</div>`;
 }
 
+/** Pasek nad wyłączonym modułem oglądanym jako archiwum. */
+function banerArchiwum(m) {
+  if (modulWlaczony(m)) return '';
+  return `<div class="card pad archiwum"><div style="flex:1"><b>Moduł wyłączony – archiwum</b>
+    <div class="small muted">Dane są zachowane (także w arkuszu na Dysku) i dostępne tylko do podglądu. Moduł nie pokazuje się w menu ani na pulpicie.</div></div>
+    <button class="btn sm" data-act="modul-on" data-id="${m}">Włącz ponownie</button></div>`;
+}
+
 function vWspoldzielone() {
+  const arch = !modulWlaczony('wspoldzielone');
   const all = store.all('wspoldzielone');
   if (!all.length) return '<div class="card empty">Brak współdzielonych subskrypcji. Dodaj przyciskiem +.</div>';
   const by = new Map();
@@ -200,7 +209,7 @@ function vWspoldzielone() {
     if (!by.has(w.usluga)) by.set(w.usluga, []);
     by.get(w.usluga).push(w);
   }
-  return `<p class="muted small">Rozliczenia za udostępniane konta rodzinne. Pozycje „do zapłaty” i kończące się okresy pojawiają się na pulpicie.</p>
+  return `${banerArchiwum('wspoldzielone')}<p class="muted small">Rozliczenia za udostępniane konta rodzinne. Pozycje „do zapłaty” i kończące się okresy pojawiają się na pulpicie.</p>
   <div class="cols two">${[...by.entries()].map(([u, list]) => {
     const others = list.filter((w) => w.status !== 'wlasciciel');
     const got = round2(others.filter((w) => w.status === 'zaplacono').reduce((s, w) => s + (w.kwota || 0), 0));
@@ -209,7 +218,7 @@ function vWspoldzielone() {
     <ul class="list">${list.sort((a, b) => a.osoba.localeCompare(b.osoba, 'pl')).map((w) => {
       const d = daysUntil(w.do);
       const [lbl, cls] = STATUS_W[w.status] || [w.status || '—', ''];
-      return `<li class="row" data-act="edit-w" data-id="${w.id}"><div class="body"><div class="t">${esc(w.osoba)}</div>
+      return `<li class="row" ${arch ? '' : `data-act="edit-w" data-id="${w.id}"`}><div class="body"><div class="t">${esc(w.osoba)}</div>
         <div class="s">${fmtDate(w.od)} – ${fmtDate(w.do)}${w.status !== 'wlasciciel' && d !== null && d <= 30 ? ` · <span class="pill ${d < 0 ? 'red' : 'amber'}">${d < 0 ? 'okres minął' : 'kończy się ' + relDays(d)}</span>` : ''}</div></div>
         <div class="r"><div class="amt">${fmtMoney(w.kwota)}</div><span class="pill ${cls}">${esc(lbl)}</span></div></li>`;
     }).join('')}</ul></div>`;
@@ -217,6 +226,7 @@ function vWspoldzielone() {
 }
 
 function vNajem() {
+  const arch = !modulWlaczony('najem');
   const lokale = [...new Set([...store.all('najem'), ...store.all('najemcy')].map((r) => r.lokal).filter(Boolean))];
   if (!lokale.length) {
     return `<div class="card hello"><h2>Ewidencja najmu</h2><p>Brak danych. Dodaj pierwszy miesiąc najmu.</p>
@@ -231,7 +241,7 @@ function vNajem() {
   const unpaidUS = rows.filter((r) => r.podatek && !r.zaplaconoUS && r.terminUS);
   const unpaidRent = rows.filter((r) => !r.zaplacono && r.terminPlatnosci);
 
-  return `
+  return `${banerArchiwum('najem')}
   ${lokale.length > 1 ? `<div class="toolbar"><div class="chips">${lokale.map((l) => `<button class="chip ${l === ui.lokal ? 'on' : ''}" data-act="lokal" data-id="${esc(l)}">${esc(l)}</button>`).join('')}</div></div>` : ''}
   <div class="stats">
     <div class="card stat"><div class="lbl">Przychód (czynsz + garaż)</div><div class="val">${fmtMoney(przychod)}</div><div class="sub">od początku · ${rows.length} mies.</div></div>
@@ -247,9 +257,9 @@ function vNajem() {
     return `<tr><td>${y}</td><td>${ry.length}</td><td>${fmtMoney(S('czynsz', ry))}</td><td>${fmtMoney(S('garaz', ry))}</td><td>${fmtMoney(media)}</td><td>${fmtMoney(S('podatek', ry))}</td><td><b>${fmtMoney(round2(S('czynsz', ry) + S('garaz', ry) - S('podatek', ry)))}</b></td></tr>`;
   }).join('')}</tbody></table></div>
 
-  <div class="section"><h2>Ewidencja miesięczna</h2><button class="btn sm" data-act="add-rent" data-id="${esc(ui.lokal)}">+ Kolejny miesiąc</button></div>
+  <div class="section"><h2>Ewidencja miesięczna</h2>${arch ? '' : `<button class="btn sm" data-act="add-rent" data-id="${esc(ui.lokal)}">+ Kolejny miesiąc</button>`}</div>
   <div class="card table-wrap"><table class="t"><thead><tr><th>Okres</th><th>Czynsz</th><th>Garaż</th><th>Wspólnota</th><th>Prąd</th><th>Internet</th><th>Wpłata najemcy</th><th>Podatek</th><th>Termin US</th><th>Zapłacono US</th></tr></thead>
-  <tbody>${rows.map((r) => `<tr class="click" data-act="edit-n" data-id="${r.id}">
+  <tbody>${rows.map((r) => `<tr ${arch ? '' : `class="click" data-act="edit-n" data-id="${r.id}"`}>
     <td>${fmtMonth(r.okres)}${r.uwagi ? ' <span class="pill" title="' + esc(r.uwagi) + '">i</span>' : ''}</td><td>${fmtMoney(r.czynsz)}</td><td>${fmtMoney(r.garaz)}</td><td>${fmtMoney(r.wspolnota)}</td>
     <td>${fmtMoney(r.prad)}</td><td>${fmtMoney(r.internet)}</td>
     <td>${r.zaplacono ? fmtDate(r.zaplacono) : r.terminPlatnosci ? `<span class="pill amber">do ${fmtDate(r.terminPlatnosci)}</span>` : '—'}</td>
@@ -257,10 +267,10 @@ function vNajem() {
     <td>${r.zaplaconoUS ? fmtDate(r.zaplaconoUS) : r.podatek && r.terminUS ? '<span class="pill red">nie</span>' : '—'}</td></tr>`).join('')}</tbody></table></div>
   <p class="small muted">Podatek domyślnie liczony jako ${String(store.settings.stawkaNajem).replace('.', ',')}% czynszu (ryczałt), płatny do 20. dnia następnego miesiąca; zeznanie roczne PIT-28 do końca lutego.</p>
 
-  <div class="section"><h2>Umowy najmu</h2><button class="btn sm" data-act="add-tenant">+ Umowa</button></div>
+  <div class="section"><h2>Umowy najmu</h2>${arch ? '' : '<button class="btn sm" data-act="add-tenant">+ Umowa</button>'}</div>
   <div class="card"><ul class="list">${tenants.map((t) => {
     const warn = t.umowaDo && t.umowaOd && t.umowaDo < t.umowaOd;
-    return `<li class="row" data-act="edit-t" data-id="${t.id}"><div class="body"><div class="t">${t.nr ? `Najemca nr ${t.nr}: ` : ''}${esc(t.osoby)}</div>
+    return `<li class="row" ${arch ? '' : `data-act="edit-t" data-id="${t.id}"`}><div class="body"><div class="t">${t.nr ? `Najemca nr ${t.nr}: ` : ''}${esc(t.osoby)}</div>
     <div class="s">${fmtDate(t.umowaOd)} – ${fmtDate(t.umowaDo)}${warn ? ' <span class="pill red">sprawdź daty</span>' : ''}${t.uwagi ? ' · ' + esc(t.uwagi) : ''}</div></div>
     <div class="r"><div class="amt">${t.kaucja ? fmtMoney(t.kaucja) : ''}</div><div class="s small muted">${t.kaucja ? 'kaucja' : ''}</div></div></li>`;
   }).join('') || '<li class="empty">Brak umów</li>'}</ul></div>`;
@@ -292,6 +302,14 @@ function vUstawienia() {
   ${apkCard()}
 
   <div class="card pad stack">
+    <h3 style="margin:0">Moduły</h3>
+    <p class="small muted" style="margin:0">Wyłączony moduł znika z menu i pulpitu na wszystkich urządzeniach. Jego dane zostają w arkuszu jako archiwum – można je podejrzeć albo włączyć moduł ponownie.</p>
+    ${Object.entries(MODULY).map(([k, m]) => `<div class="modul">
+      <label class="inline"><input type="checkbox" data-modul="${k}" ${modulWlaczony(k) ? 'checked' : ''}> <span><b>${esc(m.nazwa)}</b> <span class="muted small">– ${esc(m.opis)}</span></span></label>
+      ${modulWlaczony(k) ? '' : `<a class="small" href="#/${k}">podgląd archiwum →</a>`}</div>`).join('')}
+  </div>
+
+  <div class="card pad stack">
     <h3 style="margin:0">Przypomnienia</h3>
     <label class="inline"><input type="checkbox" id="autoP" ${s.autoPrzesuwaj ? 'checked' : ''}>
       Płatności automatyczne (polecenia zapłaty, subskrypcje) – po terminie przesuwaj na kolejny okres i zapisuj w historii</label>
@@ -304,10 +322,10 @@ function vUstawienia() {
     </div>
   </div>
 
-  <div class="card pad stack">
+  ${modulWlaczony('najem') ? `<div class="card pad stack">
     <h3 style="margin:0">Najem</h3>
     ${field('Stawka ryczałtu od najmu (%)', `<input type="number" id="stawka" step="0.5" min="0" max="30" value="${s.stawkaNajem}">`)}
-  </div>
+  </div>` : ''}
 
   <div class="card pad stack">
     <h3 style="margin:0">Dane</h3>
@@ -319,7 +337,7 @@ function vUstawienia() {
     <p class="small muted" style="margin:0">Na tym urządzeniu: ${store.all('platnosci').length} płatności, ${store.all('historia').length} wpisów historii,
       ${store.all('wspoldzielone').length} rozliczeń, ${store.all('najem').length} mies. najmu. Aplikacja działa także offline – zmiany wyśle przy następnej synchronizacji.</p>
   </div>
-  <p class="small muted">Opłaty i terminy · wersja 1.0</p>
+  <p class="small muted">Opłaty i terminy · wersja 1.1</p>
   </div>`;
 }
 
@@ -552,9 +570,19 @@ function importDialog() {
 // ---------------------------------------------------------------- render i zdarzenia
 function render() {
   const v = ui.current;
-  $('#title').textContent = TITLES[v];
+  $('#title').textContent = TITLES[v] + (MODULY[v] && !modulWlaczony(v) ? ' – archiwum' : '');
+  let widoczne = 0;
+  document.querySelectorAll('.nav a').forEach((a) => {
+    const m = a.dataset.view;
+    const ukryj = MODULY[m] && !modulWlaczony(m);
+    a.classList.toggle('ukryty', !!ukryj);
+    if (!ukryj && m !== 'harmonogram') widoczne++;
+  });
+  // na telefonie Harmonogram wchodzi do dolnego menu, gdy jest na niego miejsce
+  $('#nav').classList.toggle('z-harm', widoczne < 5);
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === v || (v === 'harmonogram' && a.dataset.view === 'platnosci' && innerWidth < 900)));
-  fab.hidden = !['pulpit', 'platnosci', 'wspoldzielone', 'najem', 'harmonogram'].includes(v) || (v === 'pulpit' && store.isEmpty());
+  fab.hidden = !['pulpit', 'platnosci', 'wspoldzielone', 'najem', 'harmonogram'].includes(v) || (v === 'pulpit' && store.isEmpty())
+    || (MODULY[v] && !modulWlaczony(v));
   const y = scrollY;
   view.innerHTML = VIEWS[v]();
   scrollTo(0, y);
@@ -588,6 +616,7 @@ view.addEventListener('click', (e) => {
     case 'add-rent': return editRent(nextRentRow(id || ui.lokal || 'Mieszkanie'));
     case 'add-tenant': return editTenant();
     case 'lokal': ui.lokal = id; return render();
+    case 'modul-on': store.ustawOpcje('modul.' + id, '1'); return toast(`Włączono moduł: ${MODULY[id].nazwa}`);
     case 'hide-banner': localStorage.setItem('oplaty.bezBanera', '1'); return render();
     case 'sync': return doSync(true);
     case 'logout': gsync.logout(); return render();
@@ -614,6 +643,11 @@ view.addEventListener('input', (e) => {
 
 view.addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.dataset.modul) {
+    const m = t.dataset.modul;
+    store.ustawOpcje('modul.' + m, t.checked ? '1' : '0');
+    toast(t.checked ? `Włączono moduł: ${MODULY[m].nazwa}` : `Wyłączono moduł: ${MODULY[m].nazwa} (dane zachowane w archiwum)`);
+  }
   if (t.id === 'showOff') { ui.showOff = t.checked; $('#plist').innerHTML = pList(); }
   if (t.id === 'clientId') { store.saveSettings({ clientId: t.value.trim() }); render(); }
   if (t.id === 'autoP') { store.saveSettings({ autoPrzesuwaj: t.checked }); if (t.checked && rollAutomatic()) toast('Przesunięto terminy płatności automatycznych'); }

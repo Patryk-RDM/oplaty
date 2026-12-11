@@ -25,6 +25,11 @@ export const SCHEMA = {
       ['internet', 'n'], ['terminPlatnosci', 'd'], ['zaplacono', 'd'], ['podatek', 'n'], ['terminUS', 'd'],
       ['zaplaconoUS', 'd'], ['uwagi', 's'], ['zm', 's'], ['usuniety', 'i']],
   },
+  ustawienia: {
+    // ustawienia wspólne dla wszystkich urządzeń (np. które moduły są włączone)
+    sheet: 'Ustawienia',
+    cols: [['id', 's'], ['wartosc', 's'], ['zm', 's'], ['usuniety', 'i']],
+  },
   najemcy: {
     sheet: 'Najemcy',
     cols: [['id', 's'], ['lokal', 's'], ['nr', 'i'], ['osoby', 's'], ['umowaOd', 'd'], ['umowaDo', 'd'], ['kaucja', 'n'],
@@ -103,7 +108,16 @@ class Store extends EventTarget {
   }
 
   isEmpty() {
-    return TABLES.every((t) => this.all(t).length === 0);
+    return TABLES.filter((t) => t !== 'ustawienia').every((t) => this.all(t).length === 0);
+  }
+
+  /** Ustawienie wspólne (synchronizowane): wartość tekstowa albo undefined. */
+  opcja(klucz) {
+    return this.get('ustawienia', klucz)?.wartosc;
+  }
+
+  ustawOpcje(klucz, wartosc) {
+    this.upsert('ustawienia', { id: klucz, wartosc: String(wartosc) });
   }
 
   /** Wstawia lub aktualizuje rekordy; ustawia znacznik zmiany. */

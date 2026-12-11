@@ -4,6 +4,26 @@ import { CYKLE, addMonths, today, daysUntil, round2, fmtMonth, uid } from './uti
 
 export const months = (p) => CYKLE[p.cykl]?.m || 0;
 
+/** Moduły, które można wyłączyć. Wyłączony moduł znika z menu i pulpitu, a jego dane zostają jako archiwum. */
+export const MODULY = {
+  wspoldzielone: { nazwa: 'Współdzielone subskrypcje', opis: 'rozliczenia za konta rodzinne (YouTube, Spotify…)' },
+  najem: { nazwa: 'Najem', opis: 'ewidencja najmu mieszkania, podatek, umowy i kaucje' },
+};
+
+/**
+ * Czy moduł jest włączony. Decyzja użytkownika (zapisana w arkuszu) ma pierwszeństwo.
+ * Bez decyzji: Najem włączony tylko wtedy, gdy w ostatnich 3 miesiącach był jakiś miesiąc najmu.
+ */
+export function modulWlaczony(m) {
+  const v = store.opcja('modul.' + m);
+  if (v !== undefined) return v === '1';
+  if (m === 'najem') {
+    const ostatni = store.all('najem').map((r) => r.okres).sort().pop();
+    return !!ostatni && ostatni >= addMonths(today(), -3).slice(0, 7);
+  }
+  return true;
+}
+
 /** Kolejny termin po zapłacie; '' gdy jednorazowa. */
 export function nextTermin(p) {
   const m = months(p);
@@ -83,7 +103,7 @@ export function agenda(horizonDays = 45) {
     items.push({ key: 'p:' + p.id, kind: p.typ === 'zadanie' ? 'zadanie' : 'platnosc', title: p.nazwa, sub: p.grupa,
       date: p.termin, amount: p.kwota, days: d, auto: p.sposob === 'auto', ref: p });
   }
-  for (const n of store.all('najem')) {
+  for (const n of modulWlaczony('najem') ? store.all('najem') : []) {
     if (n.terminUS && !n.zaplaconoUS && n.podatek) {
       const d = daysUntil(n.terminUS, t);
       if (d <= horizonDays) items.push({ key: 'us:' + n.id, kind: 'podatek', title: `Podatek od najmu (ryczałt) – ${fmtMonth(n.okres)}`,
@@ -95,7 +115,7 @@ export function agenda(horizonDays = 45) {
         sub: n.lokal, date: n.terminPlatnosci, amount: round2((n.czynsz || 0) + (n.garaz || 0)), days: d, ref: n });
     }
   }
-  for (const w of store.all('wspoldzielone')) {
+  for (const w of modulWlaczony('wspoldzielone') ? store.all('wspoldzielone') : []) {
     if (w.status === 'do_zaplaty' && w.od) {
       const d = daysUntil(w.od, t);
       items.push({ key: 'w:' + w.id, kind: 'wplyw', title: `${w.usluga} – składka: ${w.osoba}`, sub: 'Współdzielone',

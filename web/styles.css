@@ -63,6 +63,8 @@ a { color: var(--accent); }
 .nav a .ico { font-size: 19px; line-height: 1; }
 .nav a.active { color: var(--accent); font-weight: 600; }
 .nav a[data-view="harmonogram"] { display: none; }
+.nav.z-harm a[data-view="harmonogram"] { display: flex; }
+.nav a.ukryty { display: none !important; }
 
 @media (min-width: 900px) {
   .shell { display: grid; grid-template-columns: 232px 1fr; }
@@ -220,3 +222,6 @@ table.t tfoot td { font-weight: 700; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; }
 code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; font-size: 12.5px; word-break: break-all; }
+
+.archiwum { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; border-color: var(--amber); background: var(--amber-soft); }
+.modul { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--line); }
