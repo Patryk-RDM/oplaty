@@ -149,7 +149,9 @@ function kafelki() {
 /** Sprawy spoza listy płatności, które wymagają uwagi: terminy w oknie przypomnienia, składki, podatek z najmu. */
 function pilne() {
   if (ui.grupa) return '';
-  const inne = agenda(45).filter((i) => !i.key.startsWith('p:'));
+  // najpierw sprawy do zrobienia (terminy, składki, podatek), potem same informacje (koniec okresu subskrypcji)
+  const inne = agenda(45).filter((i) => !i.key.startsWith('p:'))
+    .sort((a, b) => (a.kind === 'info') - (b.kind === 'info') || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   if (!inne.length) return '';
   const widoczne = ui.pilneWszystkie ? inne : inne.slice(0, 3);
   return `<div class="section"><h2>Inne sprawy do załatwienia</h2>${inne.length > 3 ? `<button class="btn sm" data-act="pilne-all">${ui.pilneWszystkie ? 'zwiń' : `pokaż wszystkie (${inne.length})`}</button>` : ''}</div>
