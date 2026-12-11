@@ -3,7 +3,7 @@
   "short_name": "Opłaty",
   "description": "Ewidencja opłat, terminów płatności, rozliczeń i najmu – dane na Twoim Dysku Google.",
   "lang": "pl",
-  "start_url": "./#/pulpit",
+  "start_url": "./#/platnosci",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f4f5f2",

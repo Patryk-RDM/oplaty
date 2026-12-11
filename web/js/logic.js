@@ -4,7 +4,7 @@ import { CYKLE, addMonths, today, daysUntil, round2, fmtMonth, uid } from './uti
 
 export const months = (p) => CYKLE[p.cykl]?.m || 0;
 
-/** Moduły, które można wyłączyć. Wyłączony moduł znika z menu i pulpitu, a jego dane zostają jako archiwum. */
+/** Moduły, które można wyłączyć. Wyłączony moduł znika z menu i listy spraw, a jego dane zostają jako archiwum. */
 export const MODULY = {
   terminy: { nazwa: 'Terminy', opis: 'ważność dokumentów, przeglądy i OC auta, gwarancje, badania' },
   wspoldzielone: { nazwa: 'Współdzielone subskrypcje', opis: 'rozliczenia za konta rodzinne (YouTube, Spotify…)' },
@@ -26,7 +26,7 @@ export function modulWlaczony(m) {
 }
 
 // ---------------------------------------------------------------- grupy w archiwum
-/** Grupa przeniesiona do archiwum (np. po sprzedaży mieszkania) – znika z list, pulpitu i prognoz, historia zostaje. */
+/** Grupa przeniesiona do archiwum (np. po sprzedaży mieszkania) – znika z list, kafelków i prognoz, historia zostaje. */
 export const grupaArch = (g) => store.opcja('grupa.arch.' + g) === '1';
 /** Pozycja liczy się do terminów i prognoz: aktywna i nie w zarchiwizowanej grupie. */
 export const czynna = (p) => !!p.aktywna && !grupaArch(p.grupa);
@@ -119,7 +119,7 @@ export const groups = (zArchiwum = false) =>
 export const groupsArch = () => groups(true).filter(grupaArch);
 
 /**
- * Wszystkie zbliżające się/zaległe zobowiązania z różnych modułów – do pulpitu i przypomnień.
+ * Wszystkie zbliżające się/zaległe zobowiązania z różnych modułów – do kafelków, listy spraw i przypomnień.
  * Zwraca [{key, kind, title, sub, date, amount, days, ref}]
  */
 export function agenda(horizonDays = 45) {

@@ -15,14 +15,14 @@ const dlg = $('#dlg');
 const form = $('#dlgForm');
 const fab = $('#fab');
 
-const ui = { grupa: '', q: '', showOff: false, lokal: '', current: 'pulpit', apk: null, rok: '', terminyWszystkie: false };
+const ui = { grupa: '', q: '', showOff: false, lokal: '', current: 'platnosci', apk: null, rok: '', terminyWszystkie: false };
 const isAndroid = /Android/i.test(navigator.userAgent);
 const isApp = document.referrer.startsWith('android-app://') || sessionStorage.getItem('oplaty.twa') === '1'
   || matchMedia('(display-mode: standalone)').matches;
 if (document.referrer.startsWith('android-app://')) sessionStorage.setItem('oplaty.twa', '1');
 
 const TITLES = {
-  pulpit: 'Pulpit', platnosci: 'Płatności', harmonogram: 'Harmonogram', wspoldzielone: 'Współdzielone subskrypcje',
+  platnosci: 'Płatności', harmonogram: 'Harmonogram', wspoldzielone: 'Współdzielone subskrypcje',
   najem: 'Najem', ustawienia: 'Ustawienia', terminy: 'Terminy', statystyki: 'Statystyki',
 };
 const MON = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
@@ -117,9 +117,9 @@ function download(name, content, type) {
 }
 
 // ---------------------------------------------------------------- widoki
-function vPulpit() {
-  if (store.isEmpty()) {
-    return `<div class="card hello">
+/** Ekran powitalny, gdy na urządzeniu nie ma jeszcze danych. */
+function vPowitanie() {
+  return `<div class="card hello">
       <h2>Witaj 👋</h2>
       <p>Brak danych na tym urządzeniu. Jeśli używasz już aplikacji na innym urządzeniu – zaloguj się do Google, a dane pobiorą się z Twojego Dysku.
       Przy pierwszym uruchomieniu zaimportuj plik <b>dane-startowe.json</b>.</p>
@@ -128,26 +128,33 @@ function vPulpit() {
         <button class="btn" data-act="import">Importuj plik JSON</button>
         <button class="btn" data-act="new-p">Dodaj płatność</button>
       </div></div>`;
-  }
-  const ag = agenda(45);
-  const money = ag.filter((i) => i.kind === 'platnosc' || i.kind === 'podatek');
+}
+
+/** Cztery kafelki nad listą płatności (dla wybranej grupy – tylko jej pozycje). */
+function kafelki() {
+  const g = ui.grupa && ui.grupa !== ARCH ? ui.grupa : '';
+  const money = agenda(45).filter((i) => (i.kind === 'platnosc' || i.kind === 'podatek') && (!g || i.ref.grupa === g));
   const sum = (arr) => round2(arr.reduce((s, i) => s + (i.amount || 0), 0));
   const overdue = money.filter((i) => i.days < 0 && !i.auto);
   const in7 = money.filter((i) => i.days >= 0 && i.days <= 7);
   const in30 = money.filter((i) => i.days >= 0 && i.days <= 30);
-  const byGroup = groups().map((g) => [g, monthlyCost(g)]).filter(([, v]) => v > 0);
-
-  return `${apkBanner()}
-  <div class="stats">
+  return `<div class="stats">
     <div class="card stat ${overdue.length ? 'red' : ''}"><div class="lbl">Zaległe</div><div class="val">${overdue.length}</div><div class="sub">${fmtMoney(sum(overdue))}</div></div>
     <div class="card stat ${in7.length ? 'amber' : ''}"><div class="lbl">Najbliższe 7 dni</div><div class="val">${fmtMoney(sum(in7))}</div><div class="sub">${in7.length} poz.</div></div>
     <div class="card stat"><div class="lbl">Najbliższe 30 dni</div><div class="val">${fmtMoney(sum(in30))}</div><div class="sub">${in30.length} poz.${in30.some((i) => i.szac) ? ' · w tym szacunki' : ''}</div></div>
-    <div class="card stat"><div class="lbl">Koszt stały / mies.</div><div class="val">${fmtMoney(monthlyCost())}</div><div class="sub">średnio, wszystkie grupy</div></div>
-  </div>
-  <div class="section"><h2>Zaległe i najbliższe 45 dni</h2><a class="small" href="#/harmonogram">harmonogram →</a> <a class="small" href="#/statystyki">statystyki →</a></div>
-  <div class="card">${ag.length ? `<ul class="list">${ag.map(agendaRow).join('')}</ul>` : '<div class="empty">Nic do zapłacenia w najbliższym czasie 🎉</div>'}</div>
-  ${byGroup.length ? `<div class="section"><h2>Koszt stały wg grup (średnio / mies.)</h2></div>
-  <div class="card"><ul class="list">${byGroup.map(([g, v]) => `<li class="row gk" ${pasek(g)} data-act="filter-group" data-id="${esc(g)}"><div class="body"><div class="t">${kropka(g)}${esc(g)}</div></div><div class="r amt">${fmtMoney(v)}</div></li>`).join('')}</ul></div>` : ''}`;
+    <div class="card stat"><div class="lbl">Koszt stały / mies.</div><div class="val">${fmtMoney(monthlyCost(g || undefined))}</div><div class="sub">${g ? esc(g) : 'średnio, wszystkie grupy'}</div></div>
+  </div>`;
+}
+
+/** Sprawy spoza listy płatności, które wymagają uwagi: terminy w oknie przypomnienia, składki, podatek z najmu. */
+function pilne() {
+  if (ui.grupa) return '';
+  const inne = agenda(45).filter((i) => !i.key.startsWith('p:'));
+  if (!inne.length) return '';
+  const widoczne = ui.pilneWszystkie ? inne : inne.slice(0, 3);
+  return `<div class="section"><h2>Inne sprawy do załatwienia</h2>${inne.length > 3 ? `<button class="btn sm" data-act="pilne-all">${ui.pilneWszystkie ? 'zwiń' : `pokaż wszystkie (${inne.length})`}</button>` : ''}</div>
+  <div class="card"><ul class="list">${widoczne.map(agendaRow).join('')}</ul></div>
+  <div class="section"><h2>Płatności</h2></div>`;
 }
 
 function agendaRow(i) {
@@ -170,11 +177,12 @@ function agendaRow(i) {
 }
 
 function vPlatnosci() {
+  if (store.isEmpty()) return vPowitanie();
   const gs = groups();
   const ga = groupsArch();
   if (ui.grupa && ui.grupa !== ARCH && !gs.includes(ui.grupa)) ui.grupa = '';
   if (ui.grupa === ARCH && !ga.length) ui.grupa = '';
-  return `
+  return `${apkBanner()}
   <div class="toolbar">
     <div class="chips">
       <button class="chip ${ui.grupa ? '' : 'on'}" data-act="chip" data-id="">Wszystkie</button>
@@ -183,15 +191,17 @@ function vPlatnosci() {
     </div>
   </div>
   ${ui.grupa === ARCH ? `<div class="card pad archiwum"><div style="flex:1"><b>Grupy w archiwum</b>
-    <div class="small muted">Nie pokazują się na pulpicie, w harmonogramie, przypomnieniach ani w koszcie stałym. Historia zapłat i statystyki zostają.</div>
+    <div class="small muted">Nie pokazują się w kafelkach, harmonogramie, przypomnieniach ani w koszcie stałym. Historia zapłat i statystyki zostają.</div>
     <div class="toolbar" style="margin:8px 0 0">${ga.map((g) => `<button class="btn sm" data-act="grupa-przywroc" data-id="${esc(g)}">Przywróć „${esc(g)}”</button>`).join('')}</div></div></div>` : ''}
-  <div class="toolbar">
+  ${ui.grupa === ARCH ? '' : kafelki()}
+  <div class="toolbar" style="margin-top:12px">
     <input type="search" class="search" id="q" placeholder="Szukaj…" value="${esc(ui.q)}">
     <label class="inline small"><input type="checkbox" id="showOff" ${ui.showOff ? 'checked' : ''}> zakończone</label>
     <a class="btn sm" href="#/harmonogram">Harmonogram</a>
     <a class="btn sm" href="#/statystyki">Statystyki</a>
     ${ui.grupa && ui.grupa !== ARCH ? `<button class="btn sm" data-act="grupa-archiwizuj" data-id="${esc(ui.grupa)}" title="Przenieś całą grupę do archiwum">Archiwizuj grupę</button>` : ''}
   </div>
+  ${pilne()}
   <div id="plist">${pList()}</div>`;
 }
 
@@ -240,7 +250,7 @@ function vHarmonogram() {
 function banerArchiwum(m) {
   if (modulWlaczony(m)) return '';
   return `<div class="card pad archiwum"><div style="flex:1"><b>Moduł wyłączony – archiwum</b>
-    <div class="small muted">Dane są zachowane (także w arkuszu na Dysku) i dostępne tylko do podglądu. Moduł nie pokazuje się w menu ani na pulpicie.</div></div>
+    <div class="small muted">Dane są zachowane (także w arkuszu na Dysku) i dostępne tylko do podglądu. Moduł nie pokazuje się w menu ani wśród spraw do załatwienia.</div></div>
     <button class="btn sm" data-act="modul-on" data-id="${m}">Włącz ponownie</button></div>`;
 }
 
@@ -253,7 +263,7 @@ function vWspoldzielone() {
     if (!by.has(w.usluga)) by.set(w.usluga, []);
     by.get(w.usluga).push(w);
   }
-  return `${banerArchiwum('wspoldzielone')}<p class="muted small">Rozliczenia za udostępniane konta rodzinne. Pozycje „do zapłaty” i kończące się okresy pojawiają się na pulpicie.</p>
+  return `${banerArchiwum('wspoldzielone')}<p class="muted small">Rozliczenia za udostępniane konta rodzinne. Pozycje „do zapłaty” i kończące się okresy pojawiają się nad listą płatności.</p>
   <div class="cols two">${[...by.entries()].map(([u, list]) => {
     const others = list.filter((w) => w.status !== 'wlasciciel');
     const got = round2(others.filter((w) => w.status === 'zaplacono').reduce((s, w) => s + (w.kwota || 0), 0));
@@ -347,7 +357,7 @@ function vUstawienia() {
 
   <div class="card pad stack">
     <h3 style="margin:0">Moduły</h3>
-    <p class="small muted" style="margin:0">Wyłączony moduł znika z menu i pulpitu na wszystkich urządzeniach. Jego dane zostają w arkuszu jako archiwum – można je podejrzeć albo włączyć moduł ponownie.</p>
+    <p class="small muted" style="margin:0">Wyłączony moduł znika z menu i z listy spraw na wszystkich urządzeniach. Jego dane zostają w arkuszu jako archiwum – można je podejrzeć albo włączyć moduł ponownie.</p>
     ${Object.entries(MODULY).map(([k, m]) => `<div class="modul">
       <label class="inline"><input type="checkbox" data-modul="${k}" ${modulWlaczony(k) ? 'checked' : ''}> <span><b>${esc(m.nazwa)}</b> <span class="muted small">– ${esc(m.opis)}</span></span></label>
       ${modulWlaczony(k) ? '' : `<a class="small" href="#/${k}">podgląd archiwum →</a>`}</div>`).join('')}
@@ -355,7 +365,7 @@ function vUstawienia() {
 
   <div class="card pad stack">
     <h3 style="margin:0">Grupy płatności</h3>
-    <p class="small muted" style="margin:0">Grupa w archiwum (np. po sprzedaży mieszkania) znika z list, pulpitu, harmonogramu i przypomnień. Historia zapłat i statystyki zostają.</p>
+    <p class="small muted" style="margin:0">Grupa w archiwum (np. po sprzedaży mieszkania) znika z list, kafelków, harmonogramu i przypomnień. Historia zapłat i statystyki zostają.</p>
     ${groups(true).map((g) => {
       const n = store.all('platnosci').filter((p) => p.grupa === g).length;
       const a = grupaArch(g);
@@ -452,7 +462,7 @@ function vTerminy() {
     ${sekcja('Po terminie', grp.po)}
     ${sekcja('Do załatwienia teraz', grp.teraz, 'Nic pilnego – wszystkie terminy są poza oknem przypomnienia.')}
     ${sekcja('Później', grp.pozniej)}
-    <p class="small muted">Pozycja pojawia się na pulpicie i w powiadomieniach, gdy wejdzie w swoje okno przypomnienia. ✓ = odnowione / załatwione.</p>`;
+    <p class="small muted">Pozycja pojawia się nad listą płatności i w powiadomieniach, gdy wejdzie w swoje okno przypomnienia. ✓ = odnowione / załatwione.</p>`;
 }
 
 /** Zaokrąglenie skali osi w górę do „ładnej” wartości. */
@@ -536,7 +546,7 @@ function vStatystyki() {
   <p class="small muted">Liczone z historii zapłat w aplikacji od ${fmtDate(st.od)} (wcześniejsze zapłaty są w historii płatności, ale nie wchodzą do statystyk). „Zaplanowane” to terminy z harmonogramu do końca roku.</p>`;
 }
 
-const VIEWS = { pulpit: vPulpit, platnosci: vPlatnosci, harmonogram: vHarmonogram, terminy: vTerminy, statystyki: vStatystyki, wspoldzielone: vWspoldzielone, najem: vNajem, ustawienia: vUstawienia };
+const VIEWS = { platnosci: vPlatnosci, harmonogram: vHarmonogram, terminy: vTerminy, statystyki: vStatystyki, wspoldzielone: vWspoldzielone, najem: vNajem, ustawienia: vUstawienia };
 
 // ---------------------------------------------------------------- formularze
 function editPayment(p) {
@@ -668,7 +678,7 @@ function renewTermin(r) {
 
 function grupaArchiwizuj(g) {
   const n = store.all('platnosci').filter((p) => p.grupa === g).length;
-  confirmBox(`Archiwizować grupę „${g}”?`, `${n} poz. zniknie z list, pulpitu, harmonogramu, przypomnień i kosztu stałego. Historia zapłat i statystyki zostają.
+  confirmBox(`Archiwizować grupę „${g}”?`, `${n} poz. zniknie z list, kafelków, harmonogramu, przypomnień i kosztu stałego. Historia zapłat i statystyki zostają.
     Przywrócisz ją w Płatności → Archiwum albo w Ustawieniach.`, 'Archiwizuj', () => {
     store.ustawOpcje('grupa.arch.' + g, '1');
     if (ui.grupa === g) ui.grupa = '';
@@ -820,7 +830,7 @@ function importDialog() {
 // ---------------------------------------------------------------- render i zdarzenia
 function render() {
   const v = ui.current;
-  $('#title').textContent = TITLES[v] + (MODULY[v] && !modulWlaczony(v) ? ' – archiwum' : '');
+  $('#title').textContent = (TITLES[v] || '') + (MODULY[v] && !modulWlaczony(v) ? ' – archiwum' : '');
   let widoczne = 0;
   document.querySelectorAll('.nav a').forEach((a) => {
     const m = a.dataset.view;
@@ -831,7 +841,7 @@ function render() {
   // na telefonie Harmonogram wchodzi do dolnego menu, gdy jest na niego miejsce
   $('#nav').classList.toggle('z-harm', widoczne < 5);
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === v || (v === 'harmonogram' && a.dataset.view === 'platnosci' && innerWidth < 900)));
-  fab.hidden = !['pulpit', 'platnosci', 'terminy', 'wspoldzielone', 'najem', 'harmonogram'].includes(v) || (v === 'pulpit' && store.isEmpty())
+  fab.hidden = !['platnosci', 'terminy', 'wspoldzielone', 'najem', 'harmonogram'].includes(v) || (v === 'platnosci' && store.isEmpty())
     || (MODULY[v] && !modulWlaczony(v));
   const y = scrollY;
   view.innerHTML = VIEWS[v]();
@@ -840,8 +850,8 @@ function render() {
 }
 
 function route() {
-  const v = location.hash.replace(/^#\/?/, '') || 'pulpit';
-  const next = VIEWS[v] ? v : 'pulpit';
+  const v = location.hash.replace(/^#\/?/, '') || 'platnosci';
+  const next = VIEWS[v] ? v : 'platnosci'; // dawny „Pulpit” i nieznane adresy → Płatności
   if (next !== ui.current) scrollTo(0, 0);
   ui.current = next;
   render();
@@ -857,7 +867,6 @@ view.addEventListener('click', (e) => {
     case 'pay-p': { const p = store.get('platnosci', id); return e.shiftKey || e.altKey ? payDialog(p) : quickPay(p); }
     case 'new-p': return editPayment();
     case 'chip': ui.grupa = id; return render();
-    case 'filter-group': ui.grupa = id; location.hash = '#/platnosci'; return;
     case 'open-agenda': return openAgenda(id);
     case 'done-agenda': return doneAgenda(id);
     case 'edit-w': return editShared(store.get('wspoldzielone', id));
@@ -870,6 +879,7 @@ view.addEventListener('click', (e) => {
     case 'new-t': return editTermin(null, SZABLONY_TERMINOW[+id]);
     case 'renew-t': return renewTermin(store.get('terminy', id));
     case 'rok': ui.rok = id; return render();
+    case 'pilne-all': ui.pilneWszystkie = !ui.pilneWszystkie; return render();
     case 'grupa-archiwizuj': return grupaArchiwizuj(id);
     case 'grupa-przywroc': store.ustawOpcje('grupa.arch.' + id, '0'); return toast(`Przywrócono grupę „${id}”`);
     case 'modul-on': store.ustawOpcje('modul.' + id, '1'); return toast(`Włączono moduł: ${MODULY[id].nazwa}`);
@@ -1009,7 +1019,7 @@ else if (gsync.configured) gsync.setStatus('auth', 'Zaloguj (Google)');
 notifyDue();
 fetch('wersja.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((a) => {
   ui.apk = a;
-  if (a && ['ustawienia', 'pulpit'].includes(ui.current) && !dlg.open) render();
+  if (a && ['ustawienia', 'platnosci'].includes(ui.current) && !dlg.open) render();
 }).catch(() => {});
 
 // dostęp do debugowania z konsoli
