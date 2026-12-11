@@ -6,6 +6,7 @@ export const months = (p) => CYKLE[p.cykl]?.m || 0;
 
 /** Moduły, które można wyłączyć. Wyłączony moduł znika z menu i pulpitu, a jego dane zostają jako archiwum. */
 export const MODULY = {
+  terminy: { nazwa: 'Terminy', opis: 'ważność dokumentów, przeglądy i OC auta, gwarancje, badania' },
   wspoldzielone: { nazwa: 'Współdzielone subskrypcje', opis: 'rozliczenia za konta rodzinne (YouTube, Spotify…)' },
   najem: { nazwa: 'Najem', opis: 'ewidencja najmu mieszkania, podatek, umowy i kaucje' },
 };
@@ -22,6 +23,30 @@ export function modulWlaczony(m) {
     return !!ostatni && ostatni >= addMonths(today(), -3).slice(0, 7);
   }
   return true;
+}
+
+// ---------------------------------------------------------------- grupy w archiwum
+/** Grupa przeniesiona do archiwum (np. po sprzedaży mieszkania) – znika z list, pulpitu i prognoz, historia zostaje. */
+export const grupaArch = (g) => store.opcja('grupa.arch.' + g) === '1';
+/** Pozycja liczy się do terminów i prognoz: aktywna i nie w zarchiwizowanej grupie. */
+export const czynna = (p) => !!p.aktywna && !grupaArch(p.grupa);
+
+// ---------------------------------------------------------------- zmienne kwoty
+/** Ostatnia i średnia kwota z historii (do 6 ostatnich zapłat). */
+export function szacunek(p) {
+  const h = store.all('historia')
+    .filter((x) => x.platnoscId === p.id && x.kwota !== null && x.kwota !== undefined)
+    .sort((a, b) => (a.dataZaplaty < b.dataZaplaty ? 1 : -1)).slice(0, 6);
+  if (!h.length) return null;
+  return { ostatnia: h[0].kwota, srednia: round2(h.reduce((s, x) => s + x.kwota, 0) / h.length), n: h.length };
+}
+
+/** Kwota do prognoz: stała kwota albo średnia z historii (szac = true). */
+export function kwotaPrognoza(p) {
+  if (p.typ === 'zadanie') return null;
+  if (p.kwota !== null && p.kwota !== undefined) return { k: p.kwota, szac: false };
+  const s = szacunek(p);
+  return s ? { k: s.srednia, szac: true } : null;
 }
 
 /** Kolejny termin po zapłacie; '' gdy jednorazowa. */
@@ -59,7 +84,7 @@ export function rollAutomatic() {
   let n = 0;
   for (const p0 of store.all('platnosci')) {
     let p = { ...p0 };
-    if (p.sposob !== 'auto' || !p.aktywna || !p.termin || !months(p)) continue;
+    if (p.sposob !== 'auto' || !czynna(p) || !p.termin || !months(p)) continue;
     let guard = 0;
     while (p.aktywna && p.termin < t && guard++ < 60) {
       store.upsert('historia', {
@@ -80,14 +105,18 @@ export function rollAutomatic() {
 export function monthlyCost(grupa) {
   let s = 0;
   for (const p of store.all('platnosci')) {
-    if (!p.aktywna || p.typ === 'zadanie' || !p.kwota || !months(p)) continue;
+    const kp = kwotaPrognoza(p);
+    if (!czynna(p) || !kp || !months(p)) continue;
     if (grupa && p.grupa !== grupa) continue;
-    s += p.kwota / months(p);
+    s += kp.k / months(p);
   }
   return round2(s);
 }
 
-export const groups = () => [...new Set(store.all('platnosci').map((p) => p.grupa).filter(Boolean))];
+/** Grupy płatności; domyślnie bez zarchiwizowanych. */
+export const groups = (zArchiwum = false) =>
+  [...new Set(store.all('platnosci').map((p) => p.grupa).filter(Boolean))].filter((g) => zArchiwum || !grupaArch(g));
+export const groupsArch = () => groups(true).filter(grupaArch);
 
 /**
  * Wszystkie zbliżające się/zaległe zobowiązania z różnych modułów – do pulpitu i przypomnień.
@@ -97,11 +126,19 @@ export function agenda(horizonDays = 45) {
   const t = today();
   const items = [];
   for (const p of store.all('platnosci')) {
-    if (!p.aktywna || !p.termin) continue;
+    if (!czynna(p) || !p.termin) continue;
     const d = daysUntil(p.termin, t);
     if (d > horizonDays) continue;
+    const kp = kwotaPrognoza(p);
     items.push({ key: 'p:' + p.id, kind: p.typ === 'zadanie' ? 'zadanie' : 'platnosc', title: p.nazwa, sub: p.grupa,
-      date: p.termin, amount: p.kwota, days: d, auto: p.sposob === 'auto', ref: p });
+      date: p.termin, amount: kp ? kp.k : null, szac: !!kp?.szac, days: d, auto: p.sposob === 'auto', ref: p });
+  }
+  for (const r of modulWlaczony('terminy') ? store.all('terminy') : []) {
+    if (!r.aktywny || !r.data) continue;
+    const d = daysUntil(r.data, t);
+    if (d > oknoTerminu(r)) continue;
+    items.push({ key: 't:' + r.id, kind: 'termin', title: r.nazwa + (r.osoba ? ` – ${r.osoba}` : ''), sub: r.kategoria || 'Terminy',
+      date: r.data, amount: null, days: d, ref: r });
   }
   for (const n of modulWlaczony('najem') ? store.all('najem') : []) {
     if (n.terminUS && !n.zaplaconoUS && n.podatek) {
@@ -135,7 +172,7 @@ export function schedule(monthsAhead = 12) {
   const end = addMonths(t.slice(0, 7) + '-01', monthsAhead);
   const out = [];
   for (const p of store.all('platnosci')) {
-    if (!p.aktywna || !p.termin) continue;
+    if (!czynna(p) || !p.termin) continue;
     let d = p.termin;
     let guard = 0;
     while (d && d < end && guard++ < 400) {
@@ -164,7 +201,7 @@ export function buildIcs(daysBefore = 3) {
   const ymd = (iso) => iso.replace(/-/g, '');
   const escTxt = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
   for (const p of store.all('platnosci')) {
-    if (!p.aktywna || !p.termin) continue;
+    if (!czynna(p) || !p.termin) continue;
     const kw = p.kwota ? ` – ${p.kwota.toFixed(2).replace('.', ',')} zł` : '';
     const desc = [p.grupa, p.sposob === 'auto' ? `płatność automatyczna (${p.konto})` : p.konto, p.odbiorca, p.rachunek && `rachunek: ${p.rachunek}`, p.uwagi]
       .filter(Boolean).join('\n');
@@ -179,6 +216,18 @@ export function buildIcs(daysBefore = 3) {
       lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escTxt(p.nazwa)}`, `TRIGGER:${trig}`, 'END:VALARM');
     }
     lines.push('END:VEVENT');
+  }
+  for (const r of modulWlaczony('terminy') ? store.all('terminy') : []) {
+    if (!r.aktywny || !r.data) continue;
+    const n = oknoTerminu(r);
+    lines.push('BEGIN:VEVENT', `UID:${r.id}@oplaty-terminy`, `DTSTAMP:${stamp}`,
+      `DTSTART;VALUE=DATE:${ymd(r.data)}`, `DTEND;VALUE=DATE:${ymd(nextDay(r.data))}`,
+      `SUMMARY:${escTxt('📅 ' + r.nazwa + (r.osoba ? ' – ' + r.osoba : ''))}`,
+      `DESCRIPTION:${escTxt([r.kategoria, r.numer && 'nr: ' + r.numer, r.uwagi].filter(Boolean).join('\n'))}`);
+    const m = CYKLE[r.cykl]?.m || 0;
+    if (m) lines.push(`RRULE:FREQ=MONTHLY;INTERVAL=${m}`);
+    lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escTxt(r.nazwa)}`,
+      `TRIGGER:${n === 0 ? 'PT9H' : `-P${n - 1}DT15H`}`, 'END:VALARM', 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
   return lines.map(fold).join('\r\n') + '\r\n';
@@ -218,4 +267,105 @@ export function nextRentRow(lokal) {
     prad: last?.prad ?? null, internet: last?.internet ?? null, terminPlatnosci: `${okres}-10`, zaplacono: '',
     podatek: czynsz ? round2(czynsz * stawka) : null, terminUS: `${addMonths(okres + '-01', 1).slice(0, 7)}-20`, zaplaconoUS: '', uwagi: '',
   };
+}
+
+// ---------------------------------------------------------------- terminy (nie-płatności)
+/** Z ilu dni wyprzedzeniem przypominać (domyślnie 30). */
+export const oknoTerminu = (r) => (r.przypomnij === null || r.przypomnij === undefined ? 30 : r.przypomnij);
+
+/** Gotowe szablony do szybkiego dodawania. */
+export const SZABLONY_TERMINOW = [
+  { nazwa: 'Dowód osobisty', kategoria: 'Dokumenty', cykl: 'JEDN', przypomnij: 60 },
+  { nazwa: 'Paszport', kategoria: 'Dokumenty', cykl: 'JEDN', przypomnij: 90 },
+  { nazwa: 'Prawo jazdy', kategoria: 'Dokumenty', cykl: 'JEDN', przypomnij: 60 },
+  { nazwa: 'Przegląd techniczny', kategoria: 'Samochód', cykl: 'M12', przypomnij: 14 },
+  { nazwa: 'OC / AC samochodu', kategoria: 'Samochód', cykl: 'M12', przypomnij: 30 },
+  { nazwa: 'Wymiana opon', kategoria: 'Samochód', cykl: 'M6', przypomnij: 14 },
+  { nazwa: 'Gwarancja', kategoria: 'Gwarancje', cykl: 'JEDN', przypomnij: 30 },
+  { nazwa: 'Badania okresowe', kategoria: 'Zdrowie', cykl: 'JEDN', przypomnij: 30 },
+  { nazwa: 'Przegląd kominiarski', kategoria: 'Dom', cykl: 'M12', przypomnij: 30 },
+];
+
+/** Stan terminu: 'po' (minął), 'teraz' (w oknie przypomnienia), 'pozniej'. */
+export function stanTerminu(r) {
+  const d = daysUntil(r.data);
+  if (d === null) return 'pozniej';
+  if (d < 0) return 'po';
+  return d <= oknoTerminu(r) ? 'teraz' : 'pozniej';
+}
+
+// ---------------------------------------------------------------- statystyki
+/** Zestawienie wydatków za rok: miesiące (zapłacone + zaplanowane), grupy, pozycje, porównanie z rokiem poprzednim. */
+export function statystyki(rok) {
+  const h = store.all('historia').filter((x) => x.kwota && x.dataZaplaty);
+  const t = today();
+  const biezacy = t.slice(0, 4);
+  const zaplacone = Array(12).fill(0);
+  const poprzedni = Array(12).fill(0);
+  const plan = Array(12).fill(0);
+  const grupy = new Map();
+  const pozycje = new Map();
+  const g = (k) => (grupy.has(k) ? grupy.get(k) : (grupy.set(k, { rok: 0, poprz: 0, poprzOkres: 0 }), grupy.get(k)));
+  const doMies = rok === biezacy ? +t.slice(5, 7) : 12; // porównanie tego samego okresu
+  for (const x of h) {
+    const y = x.dataZaplaty.slice(0, 4);
+    const m = +x.dataZaplaty.slice(5, 7) - 1;
+    const grupa = x.grupa || 'Inne';
+    if (y === rok) {
+      zaplacone[m] += x.kwota;
+      g(grupa).rok += x.kwota;
+      pozycje.set(x.nazwa, (pozycje.get(x.nazwa) || 0) + x.kwota);
+    } else if (+y === +rok - 1) {
+      poprzedni[m] += x.kwota;
+      g(grupa).poprz += x.kwota;
+      if (m < doMies) g(grupa).poprzOkres += x.kwota;
+    }
+  }
+  if (rok === biezacy) {
+    const odMies = +t.slice(5, 7) - 1;
+    for (const list of schedule(13).values()) {
+      for (const o of list) {
+        if (o.date.slice(0, 4) !== rok) continue;
+        const kp = kwotaPrognoza(o.p);
+        if (!kp) continue;
+        plan[Math.max(odMies, +o.date.slice(5, 7) - 1)] += kp.k;
+      }
+    }
+  }
+  const sum = (a, n = 12) => round2(a.slice(0, n).reduce((s, v) => s + v, 0));
+  const lata = [...new Set([biezacy, ...h.map((x) => x.dataZaplaty.slice(0, 4))])].sort().reverse();
+  return {
+    rok, lata, doMies,
+    zaplacone: zaplacone.map(round2), poprzedni: poprzedni.map(round2), plan: plan.map(round2),
+    sumaRok: sum(zaplacone), sumaPlan: sum(plan), sumaPoprz: sum(poprzedni), sumaPoprzOkres: sum(poprzedni, doMies),
+    grupy: [...grupy.entries()].map(([k, v]) => ({ grupa: k, rok: round2(v.rok), poprz: round2(v.poprz) }))
+      .filter((x) => x.rok || x.poprz).sort((a, b) => b.rok - a.rok),
+    pozycje: [...pozycje.entries()].map(([k, v]) => ({ nazwa: k, suma: round2(v) })).sort((a, b) => b.suma - a.suma).slice(0, 10),
+    odKiedy: h.map((x) => x.dataZaplaty).sort()[0] || '',
+  };
+}
+
+// ---------------------------------------------------------------- ikonki firm
+/** Znane firmy: fragment nazwy → strona (do pobrania ikonki strony). */
+const STRONY = [
+  [/netflix/i, 'netflix.com'], [/spotify/i, 'spotify.com'], [/youtube/i, 'youtube.com'], [/apple/i, 'apple.com'],
+  [/google/i, 'google.com'], [/prime video/i, 'primevideo.com'], [/amazon/i, 'amazon.pl'], [/disney/i, 'disneyplus.com'],
+  [/canal\+/i, 'canalplus.com'], [/tauron/i, 'tauron.pl'], [/orlen/i, 'orlen.pl'], [/pgnig/i, 'pgnig.pl'], [/enea/i, 'enea.pl'],
+  [/energa/i, 'energa.pl'], [/\bing\b/i, 'ing.pl'], [/\bpko\b/i, 'pkobp.pl'], [/mbank/i, 'mbank.pl'], [/pekao/i, 'pekao.com.pl'],
+  [/millennium/i, 'bankmillennium.pl'], [/revolut/i, 'revolut.com'], [/\bnju\b/i, 'njumobile.pl'], [/orange/i, 'orange.pl'],
+  [/t-mobile/i, 't-mobile.pl'], [/\bplay\b/i, 'play.pl'], [/toya/i, 'toya.net.pl'], [/vectra/i, 'vectra.pl'], [/netia/i, 'netia.pl'],
+  [/mpwik/i, 'wodociagi.krakow.pl'], [/\bmpo\b/i, 'mpo.krakow.pl'], [/\bumk\b|urząd miasta krakowa/i, 'krakow.pl'],
+  [/\bovh/i, 'ovh.pl'], [/wp\.pl/i, 'wp.pl'], [/claude/i, 'claude.ai'], [/\baudi\b/i, 'audi.pl'], [/\bbmw\b/i, 'bmw.pl'],
+  [/tu europa/i, 'tueuropa.pl'], [/\bpzu\b/i, 'pzu.pl'], [/warta/i, 'warta.pl'], [/allianz/i, 'allianz.pl'], [/hestia/i, 'ergohestia.pl'],
+  [/link4/i, 'link4.pl'], [/generali/i, 'generali.pl'], [/uniqa/i, 'uniqa.pl'], [/microsoft|office 365/i, 'microsoft.com'],
+  [/adobe/i, 'adobe.com'], [/dropbox/i, 'dropbox.com'], [/chatgpt|openai/i, 'openai.com'], [/allegro/i, 'allegro.pl'],
+];
+
+/** Strona firmy do ikonki: wpisana ręcznie albo odgadnięta z nazwy; '-' wyłącza ikonkę. */
+export function stronaFirmy(p) {
+  const s = (p.strona || '').trim();
+  if (s === '-') return '';
+  if (s) return s.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const txt = `${p.nazwa || ''} ${p.odbiorca || ''}`;
+  return STRONY.find(([re]) => re.test(txt))?.[1] || '';
 }

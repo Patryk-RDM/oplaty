@@ -1,7 +1,10 @@
 // Interfejs aplikacji „Opłaty i terminy”
 import { store } from './store.js';
 import { gsync } from './gsync.js';
-import { markPaid, rollAutomatic, monthlyCost, groups, agenda, schedule, buildIcs, nextRentRow, months, MODULY, modulWlaczony } from './logic.js';
+import {
+  markPaid, rollAutomatic, monthlyCost, groups, groupsArch, grupaArch, agenda, schedule, buildIcs, nextRentRow, months,
+  MODULY, modulWlaczony, szacunek, kwotaPrognoza, stronaFirmy, statystyki, SZABLONY_TERMINOW, stanTerminu, oknoTerminu,
+} from './logic.js';
 import {
   CYKLE, esc, uid, today, fmtDate, fmtMonth, fmtMoney, relDays, daysUntil, parseNum, round2, debounce, addMonths,
 } from './util.js';
@@ -12,7 +15,7 @@ const dlg = $('#dlg');
 const form = $('#dlgForm');
 const fab = $('#fab');
 
-const ui = { grupa: '', q: '', showOff: false, lokal: '', current: 'pulpit', apk: null };
+const ui = { grupa: '', q: '', showOff: false, lokal: '', current: 'pulpit', apk: null, rok: '', terminyWszystkie: false };
 const isAndroid = /Android/i.test(navigator.userAgent);
 const isApp = document.referrer.startsWith('android-app://') || sessionStorage.getItem('oplaty.twa') === '1'
   || matchMedia('(display-mode: standalone)').matches;
@@ -20,7 +23,7 @@ if (document.referrer.startsWith('android-app://')) sessionStorage.setItem('opla
 
 const TITLES = {
   pulpit: 'Pulpit', platnosci: 'Płatności', harmonogram: 'Harmonogram', wspoldzielone: 'Współdzielone subskrypcje',
-  najem: 'Najem', ustawienia: 'Ustawienia',
+  najem: 'Najem', ustawienia: 'Ustawienia', terminy: 'Terminy', statystyki: 'Statystyki',
 };
 const MON = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
 const STATUS_W = { zaplacono: ['zapłacono', 'green'], do_zaplaty: ['do zapłaty', 'amber'], wlasciciel: ['właściciel konta', 'acc'] };
@@ -37,6 +40,33 @@ function dateBox(iso, days) {
   if (!iso) return '<div class="datebox"><b>—</b><small>&nbsp;</small></div>';
   const [, m, d] = iso.split('-');
   return `<div class="datebox ${urgency(days)}"><b>${+d}</b><small>${MON[+m - 1]}</small></div>`;
+}
+
+/** Ikonka firmy (ze strony firmy) albo kółko z pierwszą literą nazwy. */
+function logo(p) {
+  const nm = String(p.nazwa || p.usluga || '?').trim();
+  const lit = (nm.match(/[0-9A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]/) || ['?'])[0].toUpperCase();
+  const hue = [...nm.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  const d = store.settings.logo === false ? '' : stronaFirmy(p);
+  const img = d ? `<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+  return `<span class="logo" style="--h:${hue}" aria-hidden="true"><span>${esc(lit)}</span>${img}</span>`;
+}
+
+/** Kolor grupy: stały numer 1–8 wg kolejności pojawienia się grupy (archiwizacja nie przesuwa kolorów). */
+function kolorGrupy(g) {
+  const i = groups(true).indexOf(g);
+  return i >= 0 && i < 8 ? i + 1 : 0;
+}
+const kropka = (g) => `<i class="kropka" style="--gc:var(--g${kolorGrupy(g)})"></i>`;
+const pasek = (g) => `style="--gc:var(--g${kolorGrupy(g)})"`;
+
+/** Kwota pozycji: stała albo „≈ średnia” z historii dla kwot zmiennych. */
+function kwotaHtml(p) {
+  if (p.typ === 'zadanie') return '—';
+  if (p.kwota !== null && p.kwota !== undefined) return fmtMoney(p.kwota);
+  const sz = szacunek(p);
+  return sz ? `<span class="szac" title="kwota zmienna – średnia z ${sz.n} ostatnich zapłat, ostatnio ${fmtMoney(sz.ostatnia)}">≈ ${fmtMoney(sz.srednia)}</span>`
+    : '<span class="szac" title="kwota zmienna – podasz ją przy zapłacie">zmienna</span>';
 }
 
 let toastTimer;
@@ -111,13 +141,13 @@ function vPulpit() {
   <div class="stats">
     <div class="card stat ${overdue.length ? 'red' : ''}"><div class="lbl">Zaległe</div><div class="val">${overdue.length}</div><div class="sub">${fmtMoney(sum(overdue))}</div></div>
     <div class="card stat ${in7.length ? 'amber' : ''}"><div class="lbl">Najbliższe 7 dni</div><div class="val">${fmtMoney(sum(in7))}</div><div class="sub">${in7.length} poz.</div></div>
-    <div class="card stat"><div class="lbl">Najbliższe 30 dni</div><div class="val">${fmtMoney(sum(in30))}</div><div class="sub">${in30.length} poz.</div></div>
+    <div class="card stat"><div class="lbl">Najbliższe 30 dni</div><div class="val">${fmtMoney(sum(in30))}</div><div class="sub">${in30.length} poz.${in30.some((i) => i.szac) ? ' · w tym szacunki' : ''}</div></div>
     <div class="card stat"><div class="lbl">Koszt stały / mies.</div><div class="val">${fmtMoney(monthlyCost())}</div><div class="sub">średnio, wszystkie grupy</div></div>
   </div>
-  <div class="section"><h2>Zaległe i najbliższe 45 dni</h2><a class="small" href="#/harmonogram">harmonogram 12 mies. →</a></div>
+  <div class="section"><h2>Zaległe i najbliższe 45 dni</h2><a class="small" href="#/harmonogram">harmonogram →</a> <a class="small" href="#/statystyki">statystyki →</a></div>
   <div class="card">${ag.length ? `<ul class="list">${ag.map(agendaRow).join('')}</ul>` : '<div class="empty">Nic do zapłacenia w najbliższym czasie 🎉</div>'}</div>
   ${byGroup.length ? `<div class="section"><h2>Koszt stały wg grup (średnio / mies.)</h2></div>
-  <div class="card"><ul class="list">${byGroup.map(([g, v]) => `<li class="row" data-act="filter-group" data-id="${esc(g)}"><div class="body"><div class="t">${esc(g)}</div></div><div class="r amt">${fmtMoney(v)}</div></li>`).join('')}</ul></div>` : ''}`;
+  <div class="card"><ul class="list">${byGroup.map(([g, v]) => `<li class="row gk" ${pasek(g)} data-act="filter-group" data-id="${esc(g)}"><div class="body"><div class="t">${kropka(g)}${esc(g)}</div></div><div class="r amt">${fmtMoney(v)}</div></li>`).join('')}</ul></div>` : ''}`;
 }
 
 function agendaRow(i) {
@@ -126,29 +156,41 @@ function agendaRow(i) {
   if (i.kind === 'zadanie') pills.push('<span class="pill">zadanie</span>');
   if (i.kind === 'podatek') pills.push('<span class="pill amber">US</span>');
   if (i.kind === 'wplyw') pills.push('<span class="pill green">wpływ</span>');
+  if (i.kind === 'termin') pills.push('<span class="pill acc">termin</span>');
   const canCheck = i.kind !== 'info';
-  return `<li class="row" data-act="open-agenda" data-id="${esc(i.key)}">
+  const gr = i.key.startsWith('p:') ? i.ref.grupa : null;
+  return `<li class="row ${gr ? 'gk' : ''}" ${gr ? pasek(gr) : ''} data-act="open-agenda" data-id="${esc(i.key)}">
     ${dateBox(i.date, i.auto && i.days < 0 ? 0 : i.days)}
+    ${i.key.startsWith('p:') ? logo(i.ref) : ''}
     <div class="body"><div class="t">${esc(i.title)}</div>
-      <div class="s">${esc(i.sub)} · ${relDays(i.days)} ${pills.join(' ')}</div></div>
-    <div class="r amt">${i.amount !== null && i.amount !== undefined ? fmtMoney(i.amount) : '—'}</div>
+      <div class="s">${gr ? kropka(gr) : ''}${esc(i.sub)} · ${relDays(i.days)} ${pills.join(' ')}</div></div>
+    <div class="r amt">${i.key.startsWith('p:') ? kwotaHtml(i.ref) : i.kind === 'termin' ? '' : i.amount !== null && i.amount !== undefined ? fmtMoney(i.amount) : '—'}</div>
     ${canCheck ? `<button class="check" type="button" data-act="done-agenda" data-id="${esc(i.key)}" title="Oznacz jako zrobione">✓</button>` : ''}
   </li>`;
 }
 
 function vPlatnosci() {
   const gs = groups();
+  const ga = groupsArch();
+  if (ui.grupa && ui.grupa !== ARCH && !gs.includes(ui.grupa)) ui.grupa = '';
+  if (ui.grupa === ARCH && !ga.length) ui.grupa = '';
   return `
   <div class="toolbar">
     <div class="chips">
       <button class="chip ${ui.grupa ? '' : 'on'}" data-act="chip" data-id="">Wszystkie</button>
-      ${gs.map((g) => `<button class="chip ${ui.grupa === g ? 'on' : ''}" data-act="chip" data-id="${esc(g)}">${esc(g)}</button>`).join('')}
+      ${gs.map((g) => `<button class="chip ${ui.grupa === g ? 'on' : ''}" data-act="chip" data-id="${esc(g)}">${kropka(g)}${esc(g)}</button>`).join('')}
+      ${ga.length ? `<button class="chip arch ${ui.grupa === ARCH ? 'on' : ''}" data-act="chip" data-id="${ARCH}">Archiwum (${ga.length})</button>` : ''}
     </div>
   </div>
+  ${ui.grupa === ARCH ? `<div class="card pad archiwum"><div style="flex:1"><b>Grupy w archiwum</b>
+    <div class="small muted">Nie pokazują się na pulpicie, w harmonogramie, przypomnieniach ani w koszcie stałym. Historia zapłat i statystyki zostają.</div>
+    <div class="toolbar" style="margin:8px 0 0">${ga.map((g) => `<button class="btn sm" data-act="grupa-przywroc" data-id="${esc(g)}">Przywróć „${esc(g)}”</button>`).join('')}</div></div></div>` : ''}
   <div class="toolbar">
     <input type="search" class="search" id="q" placeholder="Szukaj…" value="${esc(ui.q)}">
     <label class="inline small"><input type="checkbox" id="showOff" ${ui.showOff ? 'checked' : ''}> zakończone</label>
     <a class="btn sm" href="#/harmonogram">Harmonogram</a>
+    <a class="btn sm" href="#/statystyki">Statystyki</a>
+    ${ui.grupa && ui.grupa !== ARCH ? `<button class="btn sm" data-act="grupa-archiwizuj" data-id="${esc(ui.grupa)}" title="Przenieś całą grupę do archiwum">Archiwizuj grupę</button>` : ''}
   </div>
   <div id="plist">${pList()}</div>`;
 }
@@ -156,20 +198,22 @@ function vPlatnosci() {
 function pList() {
   const q = ui.q.trim().toLowerCase();
   const items = store.all('platnosci')
-    .filter((p) => (ui.showOff ? true : p.aktywna))
-    .filter((p) => !ui.grupa || p.grupa === ui.grupa)
+    .filter((p) => (ui.showOff || ui.grupa === ARCH ? true : p.aktywna))
+    .filter((p) => (ui.grupa === ARCH ? grupaArch(p.grupa) : !grupaArch(p.grupa) && (!ui.grupa || p.grupa === ui.grupa)))
     .filter((p) => !q || [p.nazwa, p.grupa, p.konto, p.uwagi, p.odbiorca].join(' ').toLowerCase().includes(q))
     .sort((a, b) => (b.aktywna - a.aktywna) || ((a.termin || '9') < (b.termin || '9') ? -1 : 1));
   if (!items.length) return '<div class="card empty">Brak pozycji.</div>';
-  const mc = round2(items.filter((p) => p.aktywna).reduce((s, p) => s + (p.typ !== 'zadanie' && p.kwota && months(p) ? p.kwota / months(p) : 0), 0));
+  const mc = round2(items.filter((p) => p.aktywna).reduce((s, p) => { const kp = kwotaPrognoza(p); return s + (kp && months(p) ? kp.k / months(p) : 0); }, 0));
   return `<div class="card"><ul class="list">${items.map((p) => {
     const d = p.aktywna ? daysUntil(p.termin) : null;
-    const meta = [ui.grupa ? '' : p.grupa, CYKLE[p.cykl]?.label, p.sposob === 'auto' ? `auto · ${p.konto}` : p.konto].filter(Boolean).join(' · ');
-    return `<li class="row ${p.aktywna ? '' : 'off'}" data-act="edit-p" data-id="${p.id}">
+    const meta = [ui.grupa && ui.grupa !== ARCH ? '' : p.grupa, CYKLE[p.cykl]?.label, p.sposob === 'auto' ? `auto · ${p.konto}` : p.konto].filter(Boolean).join(' · ');
+    const arch = grupaArch(p.grupa);
+    return `<li class="row gk ${p.aktywna && !arch ? '' : 'off'}" ${pasek(p.grupa)} data-act="edit-p" data-id="${p.id}">
       ${dateBox(p.termin, p.sposob === 'auto' && d < 0 ? 0 : d)}
-      <div class="body"><div class="t">${esc(p.nazwa)}</div><div class="s">${esc(meta)}${p.typ === 'zadanie' ? ' <span class="pill">zadanie</span>' : ''}</div></div>
-      <div class="r"><div class="amt">${fmtMoney(p.kwota)}</div><div class="s small muted">${p.aktywna ? relDays(d) : 'zakończona'}</div></div>
-      ${p.aktywna ? `<button class="check" type="button" data-act="pay-p" data-id="${p.id}" title="Zapłacone">✓</button>` : ''}
+      ${logo(p)}
+      <div class="body"><div class="t">${esc(p.nazwa)}</div><div class="s">${kropka(p.grupa)}<span class="kiedy ${p.aktywna && !arch && d < 0 && p.sposob !== 'auto' ? 'po' : ''}">${arch ? 'archiwum' : p.aktywna ? relDays(d) : 'zakończona'}</span> · ${esc(meta)}${p.typ === 'zadanie' ? ' <span class="pill">zadanie</span>' : ''}</div></div>
+      <div class="r"><div class="amt">${kwotaHtml(p)}</div></div>
+      ${p.aktywna && !arch ? `<button class="check" type="button" data-act="pay-p" data-id="${p.id}" title="Zapłacone">✓</button>` : ''}
     </li>`;
   }).join('')}</ul></div>
   <p class="small muted">${items.length} poz. · średni koszt stały: <b>${fmtMoney(mc)}</b> / mies.</p>`;
@@ -180,15 +224,15 @@ function vHarmonogram() {
   if (!sch.size) return '<div class="card empty">Brak zaplanowanych płatności.</div>';
   let total = 0;
   const html = [...sch.entries()].map(([ym, list]) => {
-    const s = round2(list.reduce((a, o) => a + (o.p.typ === 'zadanie' ? 0 : o.p.kwota || 0), 0));
+    const s = round2(list.reduce((a, o) => a + (kwotaPrognoza(o.p)?.k || 0), 0));
     total += s;
     return `<div class="card month"><h3><span>${fmtMonth(ym)}</span><span>${fmtMoney(s)}</span></h3><ul class="list">${list.map((o) => {
       const d = daysUntil(o.date);
-      return `<li class="row" data-act="edit-p" data-id="${o.p.id}">${dateBox(o.date, d)}<div class="body"><div class="t">${esc(o.p.nazwa)}</div>
-        <div class="s">${esc(o.p.grupa)}${o.p.sposob === 'auto' ? ' · <span class="pill blue">auto</span>' : ''}</div></div><div class="r amt">${fmtMoney(o.p.kwota)}</div></li>`;
+      return `<li class="row gk" ${pasek(o.p.grupa)} data-act="edit-p" data-id="${o.p.id}">${dateBox(o.date, d)}${logo(o.p)}<div class="body"><div class="t">${esc(o.p.nazwa)}</div>
+        <div class="s">${kropka(o.p.grupa)}${esc(o.p.grupa)}${o.p.sposob === 'auto' ? ' · <span class="pill blue">auto</span>' : ''}</div></div><div class="r amt">${kwotaHtml(o.p)}</div></li>`;
     }).join('')}</ul></div>`;
   }).join('');
-  return `<p class="muted small">Projekcja płatności cyklicznych na 12 miesięcy na podstawie bieżących kwot. Razem: <b>${fmtMoney(round2(total))}</b>.</p>
+  return `<p class="muted small">Projekcja płatności cyklicznych na 12 miesięcy na podstawie bieżących kwot (dla kwot zmiennych – średnia z historii, oznaczona ≈). Razem: <b>${fmtMoney(round2(total))}</b>.</p>
     <div class="cols two">${html}</div>`;
 }
 
@@ -218,7 +262,7 @@ function vWspoldzielone() {
     <ul class="list">${list.sort((a, b) => a.osoba.localeCompare(b.osoba, 'pl')).map((w) => {
       const d = daysUntil(w.do);
       const [lbl, cls] = STATUS_W[w.status] || [w.status || '—', ''];
-      return `<li class="row" ${arch ? '' : `data-act="edit-w" data-id="${w.id}"`}><div class="body"><div class="t">${esc(w.osoba)}</div>
+      return `<li class="row" ${arch ? '' : `data-act="edit-w" data-id="${w.id}"`}>${logo({ nazwa: w.usluga })}<div class="body"><div class="t">${esc(w.osoba)}</div>
         <div class="s">${fmtDate(w.od)} – ${fmtDate(w.do)}${w.status !== 'wlasciciel' && d !== null && d <= 30 ? ` · <span class="pill ${d < 0 ? 'red' : 'amber'}">${d < 0 ? 'okres minął' : 'kończy się ' + relDays(d)}</span>` : ''}</div></div>
         <div class="r"><div class="amt">${fmtMoney(w.kwota)}</div><span class="pill ${cls}">${esc(lbl)}</span></div></li>`;
     }).join('')}</ul></div>`;
@@ -310,6 +354,19 @@ function vUstawienia() {
   </div>
 
   <div class="card pad stack">
+    <h3 style="margin:0">Grupy płatności</h3>
+    <p class="small muted" style="margin:0">Grupa w archiwum (np. po sprzedaży mieszkania) znika z list, pulpitu, harmonogramu i przypomnień. Historia zapłat i statystyki zostają.</p>
+    ${groups(true).map((g) => {
+      const n = store.all('platnosci').filter((p) => p.grupa === g).length;
+      const a = grupaArch(g);
+      return `<div class="modul"><span>${kropka(g)}<b>${esc(g)}</b> <span class="muted small">– ${n} poz.${a ? ' · w archiwum' : ''}</span></span>
+        <button class="btn sm" data-act="${a ? 'grupa-przywroc' : 'grupa-archiwizuj'}" data-id="${esc(g)}">${a ? 'Przywróć' : 'Archiwizuj'}</button></div>`;
+    }).join('')}
+    <label class="inline"><input type="checkbox" id="logoOn" ${s.logo === false ? '' : 'checked'}>
+      Pokazuj ikonki firm przy opłatach (pobierane z serwisu ikon Google na podstawie strony firmy; przy braku – pierwsza litera nazwy)</label>
+  </div>
+
+  <div class="card pad stack">
     <h3 style="margin:0">Przypomnienia</h3>
     <label class="inline"><input type="checkbox" id="autoP" ${s.autoPrzesuwaj ? 'checked' : ''}>
       Płatności automatyczne (polecenia zapłaty, subskrypcje) – po terminie przesuwaj na kolejny okres i zapisuj w historii</label>
@@ -335,9 +392,9 @@ function vUstawienia() {
       <button class="btn danger" data-act="clear">Wyczyść dane na tym urządzeniu</button>
     </div>
     <p class="small muted" style="margin:0">Na tym urządzeniu: ${store.all('platnosci').length} płatności, ${store.all('historia').length} wpisów historii,
-      ${store.all('wspoldzielone').length} rozliczeń, ${store.all('najem').length} mies. najmu. Aplikacja działa także offline – zmiany wyśle przy następnej synchronizacji.</p>
+      ${store.all('terminy').length} terminów, ${store.all('wspoldzielone').length} rozliczeń, ${store.all('najem').length} mies. najmu. Aplikacja działa także offline – zmiany wyśle przy następnej synchronizacji.</p>
   </div>
-  <p class="small muted">Opłaty i terminy · wersja 1.1</p>
+  <p class="small muted">Opłaty i terminy · wersja 1.2</p>
   </div>`;
 }
 
@@ -358,7 +415,118 @@ function apkBanner() {
     <a class="btn primary sm" href="oplaty.apk" download>Pobierz</a><button class="x" data-act="hide-banner" aria-label="Ukryj">×</button></div>`;
 }
 
-const VIEWS = { pulpit: vPulpit, platnosci: vPlatnosci, harmonogram: vHarmonogram, wspoldzielone: vWspoldzielone, najem: vNajem, ustawienia: vUstawienia };
+const ARCH = '__archiwum__';
+const KAT_TERMINOW = ['Dokumenty', 'Samochód', 'Dom', 'Gwarancje', 'Zdrowie', 'Inne'];
+
+function vTerminy() {
+  const arch = !modulWlaczony('terminy');
+  const all = store.all('terminy').filter((r) => ui.terminyWszystkie || r.aktywny).sort((a, b) => ((a.data || '9') < (b.data || '9') ? -1 : 1));
+  if (!store.all('terminy').length) {
+    return `${banerArchiwum('terminy')}<div class="card hello"><h2>Terminy do pilnowania</h2>
+      <p>Ważność dokumentów, przegląd i OC auta, gwarancje, badania – wszystko, co nie jest płatnością, a ma swój termin.
+      Aplikacja przypomni z wyprzedzeniem, które ustawisz dla każdej pozycji (np. paszport – 90 dni wcześniej).</p>
+      ${arch ? '' : `<div class="toolbar">${SZABLONY_TERMINOW.map((t, i) => `<button class="chip" data-act="new-t" data-id="${i}">+ ${esc(t.nazwa)}</button>`).join('')}</div>`}</div>`;
+  }
+  const grp = { po: [], teraz: [], pozniej: [] };
+  for (const r of all) grp[r.aktywny ? stanTerminu(r) : 'pozniej'].push(r);
+  const row = (r) => {
+    const d = daysUntil(r.data);
+    const opis = !r.aktywny ? 'zakończony' : d === null ? 'brak daty' : d < 0 ? `minął ${-d} dni temu` : d === 0 ? 'dziś' : `za ${d} dni`;
+    return `<li class="row ${r.aktywny ? '' : 'off'}" ${arch ? '' : `data-act="edit-tm" data-id="${r.id}"`}>
+      ${dateBox(r.data, r.aktywny ? (d !== null && d <= oknoTerminu(r) ? (d < 0 ? -1 : Math.min(d, 7)) : 99) : 99)}
+      <div class="body"><div class="t">${esc(r.nazwa)}${r.osoba ? ` <span class="muted">– ${esc(r.osoba)}</span>` : ''}</div>
+      <div class="s">${esc([r.kategoria, CYKLE[r.cykl] && r.cykl !== 'JEDN' ? CYKLE[r.cykl].label : '', r.numer && 'nr ' + r.numer].filter(Boolean).join(' · '))}</div></div>
+      <div class="r"><div class="small">${opis}</div><div class="s small muted">${r.data ? fmtDate(r.data).slice(-4) : ''} · przyp. ${oknoTerminu(r)} dni</div></div>
+      ${r.aktywny && !arch ? `<button class="check" type="button" data-act="renew-t" data-id="${r.id}" title="Odnowione / załatwione">✓</button>` : ''}</li>`;
+  };
+  const sekcja = (tytul, arr, pusto = '') => (arr.length || pusto ? `<div class="section"><h2>${tytul}</h2></div>
+    <div class="card">${arr.length ? `<ul class="list">${arr.map(row).join('')}</ul>` : `<div class="empty">${pusto}</div>`}</div>` : '');
+  return `${banerArchiwum('terminy')}
+    <div class="toolbar"><label class="inline small"><input type="checkbox" id="tmAll" ${ui.terminyWszystkie ? 'checked' : ''}> pokaż zakończone</label></div>
+    ${sekcja('Po terminie', grp.po)}
+    ${sekcja('Do załatwienia teraz', grp.teraz, 'Nic pilnego – wszystkie terminy są poza oknem przypomnienia.')}
+    ${sekcja('Później', grp.pozniej)}
+    <p class="small muted">Pozycja pojawia się na pulpicie i w powiadomieniach, gdy wejdzie w swoje okno przypomnienia. ✓ = odnowione / załatwione.</p>`;
+}
+
+/** Zaokrąglenie skali osi w górę do „ładnej” wartości. */
+function ladneMax(v) {
+  const e = Math.pow(10, Math.floor(Math.log10(v)));
+  return [1, 2, 2.5, 5, 10].map((k) => k * e).find((x) => x >= v) || v;
+}
+
+/** Słupek zaokrąglony tylko u góry (dół przy osi). */
+function slupek(x, y, w, h, r = 4) {
+  if (h <= 0) return '';
+  r = Math.min(r, h, w / 2);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+function wykresMiesieczny(st) {
+  const W = innerWidth < 600 ? 400 : 720, H = innerWidth < 600 ? 200 : 240, L = 52, B = 26, T = 12, pw = W - L - 8, ph = H - T - B;
+  const tot = st.zaplacone.map((v, i) => v + st.plan[i]);
+  const max = ladneMax(Math.max(...tot, ...st.poprzedni, 1));
+  const y = (v) => T + ph - (v / max) * ph;
+  const kol = pw / 12, bw = Math.min(30, kol * 0.56);
+  const k = (v) => (v >= 1000 ? `${String(Math.round(v / 100) / 10).replace('.', ',')} tys.` : `${Math.round(v)}`);
+  let g = '';
+  for (let t = 0; t <= 4; t++) {
+    const v = (max / 4) * t;
+    g += `<line x1="${L}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}" class="siatka"/><text x="${L - 8}" y="${y(v) + 4}" class="os" text-anchor="end">${k(v)}</text>`;
+  }
+  st.zaplacone.forEach((v, i) => {
+    const x = L + kol * i + (kol - bw) / 2;
+    const p = st.plan[i], prev = st.poprzedni[i];
+    const hP = (v / max) * ph, hPl = (p / max) * ph;
+    const tip = `${MIES_PELNE[i]} ${st.rok}: zapłacono ${fmtMoney(v)}${p ? `, zaplanowano ${fmtMoney(p)}` : ''}${prev ? `, rok wcześniej ${fmtMoney(prev)}` : ''}`;
+    g += `<g class="kol"><title>${esc(tip)}</title><rect x="${L + kol * i}" y="${T}" width="${kol}" height="${ph}" class="traf"/>`;
+    if (v > 0) g += `<path d="${slupek(x, y(v), bw, hP, p > 0 ? 0 : 4)}" class="s-zapl"/>`;
+    if (p > 0) g += `<path d="${slupek(x, y(v + p), bw, Math.max(hPl - (v > 0 ? 2 : 0), 1))}" class="s-plan"/>`;
+    if (prev > 0) g += `<line x1="${x - 3}" x2="${x + bw + 3}" y1="${y(prev)}" y2="${y(prev)}" class="s-poprz"/>`;
+    g += `<text x="${L + kol * i + kol / 2}" y="${H - 8}" class="os" text-anchor="middle">${MON[i]}</text></g>`;
+  });
+  g += `<line x1="${L}" x2="${W - 8}" y1="${T + ph}" y2="${T + ph}" class="baza"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" class="wykres" role="img" aria-label="Wydatki miesięczne ${st.rok}">
+    <defs><pattern id="kreski" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" class="plan-tlo"/><line x1="0" y1="0" x2="0" y2="6" class="plan-kreska"/></pattern></defs>${g}</svg>`;
+}
+
+const MIES_DOP = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia'];
+const MIES_PELNE = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
+
+function vStatystyki() {
+  const biez = today().slice(0, 4);
+  if (!ui.rok) ui.rok = biez;
+  const st = statystyki(ui.rok);
+  const czyBiez = ui.rok === biez;
+  const srednio = st.doMies ? round2(st.sumaRok / st.doMies) : 0;
+  const zm = st.sumaPoprzOkres ? Math.round(((st.sumaRok - st.sumaPoprzOkres) / st.sumaPoprzOkres) * 100) : null;
+  const legenda = `<div class="legenda"><span><i class="sw zapl"></i>zapłacone</span>${czyBiez ? '<span><i class="sw plan"></i>zaplanowane (do końca roku)</span>' : ''}
+    ${st.sumaPoprz ? `<span><i class="sw poprz"></i>${+ui.rok - 1} (ten sam miesiąc)</span>` : ''}</div>`;
+  const pct = (a, b) => (b ? `${a >= b ? '+' : ''}${Math.round(((a - b) / b) * 100)}%` : '—');
+  return `
+  <div class="toolbar"><div class="chips">${st.lata.map((r) => `<button class="chip ${r === ui.rok ? 'on' : ''}" data-act="rok" data-id="${r}">${r}</button>`).join('')}</div></div>
+  <div class="stats">
+    <div class="card stat"><div class="lbl">Zapłacono w ${ui.rok}</div><div class="val">${fmtMoney(st.sumaRok)}</div><div class="sub">${czyBiez ? `do ${MIES_DOP[st.doMies - 1]}` : 'cały rok'}</div></div>
+    <div class="card stat"><div class="lbl">Średnio / miesiąc</div><div class="val">${fmtMoney(srednio)}</div><div class="sub">z ${st.doMies} mies.</div></div>
+    ${czyBiez ? `<div class="card stat"><div class="lbl">Prognoza na ${ui.rok}</div><div class="val">${fmtMoney(round2(st.sumaRok + st.sumaPlan))}</div><div class="sub">zapłacone + zaplanowane</div></div>` : ''}
+    <div class="card stat"><div class="lbl">Zmiana r/r</div><div class="val">${zm === null ? '—' : `${zm > 0 ? '+' : ''}${zm}%`}</div><div class="sub">${zm === null ? `brak danych za ${+ui.rok - 1}` : `vs ${+ui.rok - 1}, ten sam okres`}</div></div>
+  </div>
+  <div class="section"><h2>Wydatki miesięczne</h2></div>
+  <div class="card pad">${legenda}${wykresMiesieczny(st)}
+    <details class="small"><summary>Tabela miesięczna</summary><div class="table-wrap"><table class="t"><thead><tr><th>Miesiąc</th><th>Zapłacono</th>${czyBiez ? '<th>Zaplanowano</th>' : ''}<th>${+ui.rok - 1}</th></tr></thead>
+    <tbody>${MIES_PELNE.map((m, i) => `<tr><td>${m}</td><td>${fmtMoney(st.zaplacone[i])}</td>${czyBiez ? `<td>${st.plan[i] ? fmtMoney(st.plan[i]) : '—'}</td>` : ''}<td>${st.poprzedni[i] ? fmtMoney(st.poprzedni[i]) : '—'}</td></tr>`).join('')}</tbody></table></div></details>
+  </div>
+  <div class="cols two">
+    <div><div class="section"><h2>Według grup</h2></div>
+      <div class="card table-wrap">${st.grupy.length ? `<table class="t"><thead><tr><th>Grupa</th><th>${ui.rok}</th><th>${+ui.rok - 1}</th><th>Zmiana</th></tr></thead>
+      <tbody>${st.grupy.map((x) => `<tr><td>${kropka(x.grupa)}${esc(x.grupa)}${grupaArch(x.grupa) ? ' <span class="pill">archiwum</span>' : ''}</td><td>${fmtMoney(x.rok)}</td><td>${x.poprz ? fmtMoney(x.poprz) : '—'}</td><td>${pct(x.rok, x.poprz)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Brak zapłat w tym roku.</div>'}</div></div>
+    <div><div class="section"><h2>Największe pozycje ${ui.rok}</h2></div>
+      <div class="card">${st.pozycje.length ? `<ul class="list">${st.pozycje.map((x) => `<li class="row">${logo({ nazwa: x.nazwa, strona: store.all('platnosci').find((p) => p.nazwa === x.nazwa)?.strona })}<div class="body"><div class="t">${esc(x.nazwa)}</div></div><div class="r amt">${fmtMoney(x.suma)}</div></li>`).join('')}</ul>` : '<div class="empty">Brak zapłat w tym roku.</div>'}</div></div>
+  </div>
+  <p class="small muted">Liczone z historii zapłat w aplikacji${st.odKiedy ? ` (od ${fmtDate(st.odKiedy)})` : ''} – wcześniejsze opłaty z Excela nie mają historii. „Zaplanowane” to terminy z harmonogramu do końca roku.</p>`;
+}
+
+const VIEWS = { pulpit: vPulpit, platnosci: vPlatnosci, harmonogram: vHarmonogram, terminy: vTerminy, statystyki: vStatystyki, wspoldzielone: vWspoldzielone, najem: vNajem, ustawienia: vUstawienia };
 
 // ---------------------------------------------------------------- formularze
 function editPayment(p) {
@@ -367,7 +535,7 @@ function editPayment(p) {
   const hist = isNew ? [] : store.all('historia').filter((h) => h.platnoscId === p.id).sort((a, b) => (a.termin < b.termin ? 1 : -1));
   const body = `<div class="grid2">
     ${field('Nazwa', inp('nazwa', p.nazwa, 'type="text" required'), 'wide')}
-    ${field('Grupa', inp('grupa', p.grupa, 'type="text" list="grupyList" required') + `<datalist id="grupyList">${groups().map((g) => `<option value="${esc(g)}">`).join('')}</datalist>`)}
+    ${field('Grupa', inp('grupa', p.grupa, 'type="text" list="grupyList" required') + `<datalist id="grupyList">${groups(true).map((g) => `<option value="${esc(g)}">`).join('')}</datalist>`)}
     ${field('Rodzaj', sel('typ', p.typ, [['oplata', 'opłata'], ['zadanie', 'zadanie (bez kwoty)']]))}
     ${field('Kwota [zł]', inp('kwota', p.kwota ?? '', 'type="text" inputmode="decimal" placeholder="zmienna"'))}
     ${field('Najbliższy termin', inp('termin', p.termin, 'type="date"'))}
@@ -377,15 +545,17 @@ function editPayment(p) {
     ${field('Konto / metoda', inp('konto', p.konto, 'type="text" placeholder="np. Revolut, ING, BLIK"'))}
     ${field('Odbiorca', inp('odbiorca', p.odbiorca, 'type="text"'), 'wide')}
     ${field('Numer rachunku', inp('rachunek', p.rachunek, 'type="text" inputmode="numeric"'), 'wide')}
+    ${field('Strona firmy (do ikonki)', inp('strona', p.strona, `type="text" placeholder="${esc(stronaFirmy({ ...p, strona: '' }) || 'np. netflix.com')}" autocapitalize="off"`), 'wide')}
     ${field('Uwagi', `<textarea name="uwagi">${esc(p.uwagi)}</textarea>`, 'wide')}
     <label class="inline wide"><input type="checkbox" name="aktywna" ${p.aktywna ? 'checked' : ''}> aktywna</label>
+    <p class="small muted wide" style="margin:0">Puste pole kwoty = kwota zmienna (np. karta kredytowa, prąd) – podasz ją przy zapłacie, a prognozy użyją średniej. Strona firmy: puste = odgadnięta z nazwy, „-” = bez ikonki.</p>
   </div>
   ${hist.length ? `<div class="section"><h2>Historia (${hist.length})</h2></div><div class="table-wrap"><table class="t"><thead><tr><th>Termin</th><th>Zapłacono</th><th>Kwota</th><th></th></tr></thead>
     <tbody>${hist.map((h) => `<tr><td>${fmtDate(h.termin)}</td><td>${fmtDate(h.dataZaplaty)}${h.auto ? ' <span class="pill blue">auto</span>' : ''}</td><td>${fmtMoney(h.kwota)}</td>
     <td><button type="submit" class="btn sm" value="delhist:${h.id}" formnovalidate title="Usuń wpis">✕</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
   const btns = `${isNew ? '' : '<button class="btn danger" value="delete" formnovalidate>Usuń</button>'}<span class="spacer"></span>
     <button type="button" class="btn" data-close>Anuluj</button><button class="btn primary" value="save">Zapisz</button>`;
-  dialog(isNew ? 'Nowa płatność' : 'Edycja płatności', body, btns, (act, fd) => {
+  dialog(isNew ? 'Nowa płatność' : 'Edycja płatności', `<div class="dlg-logo">${isNew ? '' : logo(p)}</div>` + body, btns, (act, fd) => {
     if (act === 'delete') {
       confirmDelete('platnosci', p.id, p.nazwa);
       return false;
@@ -410,10 +580,14 @@ function confirmDelete(table, id, name) {
 }
 
 function payDialog(p) {
+  const sz = szacunek(p);
+  const zmienna = p.typ !== 'zadanie' && (p.kwota === null || p.kwota === undefined);
+  const podpowiedz = zmienna ? (sz ? `Kwota zmienna – ostatnio ${fmtMoney(sz.ostatnia)}, średnio ${fmtMoney(sz.srednia)} (z ${sz.n}).` : 'Kwota zmienna – wpisz, ile zapłacono (posłuży do prognoz).') : '';
   const body = `<p class="muted" style="margin-top:0">${esc(p.nazwa)} · termin ${fmtDate(p.termin)}${months(p) ? ` → kolejny ${fmtDate(addMonths(p.termin, months(p)))}` : ''}</p>
+    ${podpowiedz ? `<p class="small" style="margin-top:0">${podpowiedz}</p>` : ''}
     <div class="grid2">
       ${field('Data zapłaty', inp('data', today(), 'type="date" required'))}
-      ${p.typ === 'zadanie' ? '' : field('Kwota [zł]', inp('kwota', p.kwota ?? '', 'type="text" inputmode="decimal"'))}
+      ${p.typ === 'zadanie' ? '' : field('Kwota [zł]', inp('kwota', p.kwota ?? sz?.ostatnia ?? '', `type="text" inputmode="decimal" ${zmienna ? 'required autofocus' : ''}`))}
       ${field('Uwagi', inp('uwagi', '', 'type="text"'), 'wide')}
     </div>`;
   dialog(p.typ === 'zadanie' ? 'Oznacz jako zrobione' : 'Zapłacono', body,
@@ -424,8 +598,72 @@ function payDialog(p) {
 }
 
 function quickPay(p) {
+  // kwota zmienna – zapytaj o kwotę zamiast zapisywać pustą
+  if (p.typ !== 'zadanie' && (p.kwota === null || p.kwota === undefined)) return payDialog(p);
   const undo = markPaid(p);
   toast(`${p.nazwa}: ${p.typ === 'zadanie' ? 'zrobione' : 'zapłacono'} ${fmtDate(today())}`, undo);
+}
+
+function editTermin(r, szablon) {
+  const isNew = !r;
+  r = r || { id: uid(), kategoria: 'Dokumenty', cykl: 'JEDN', przypomnij: 30, aktywny: 1, ...(szablon || {}) };
+  const kat = [...new Set([...KAT_TERMINOW, ...store.all('terminy').map((x) => x.kategoria).filter(Boolean)])];
+  const body = `${isNew ? `<div class="chips szablony">${SZABLONY_TERMINOW.map((t, i) => `<button type="button" class="chip" data-tpl="${i}">${esc(t.nazwa)}</button>`).join('')}</div>` : ''}
+  <div class="grid2">
+    ${field('Nazwa', inp('nazwa', r.nazwa, 'type="text" required'), 'wide')}
+    ${field('Kategoria', inp('kategoria', r.kategoria, 'type="text" list="katList"') + `<datalist id="katList">${kat.map((k) => `<option value="${esc(k)}">`).join('')}</datalist>`)}
+    ${field('Czyje / czego (opcjonalnie)', inp('osoba', r.osoba, 'type="text" placeholder="np. Patryk, BMW X2"'))}
+    ${field('Ważne do / termin', inp('data', r.data, 'type="date" required'))}
+    ${field('Powtarzanie', sel('cykl', r.cykl || 'JEDN', Object.entries(CYKLE).map(([k, v]) => [k, v.label])))}
+    ${field('Przypomnij (dni wcześniej)', inp('przypomnij', oknoTerminu(r), 'type="number" min="0" max="365"'))}
+    ${field('Numer (dokumentu, polisy…)', inp('numer', r.numer, 'type="text"'))}
+    ${field('Uwagi', `<textarea name="uwagi">${esc(r.uwagi)}</textarea>`, 'wide')}
+    <label class="inline wide"><input type="checkbox" name="aktywny" ${r.aktywny ? 'checked' : ''}> aktywny (przypominaj)</label>
+  </div>`;
+  const btns = `${isNew ? '' : '<button class="btn danger" value="delete" formnovalidate>Usuń</button>'}<span class="spacer"></span>
+    <button type="button" class="btn" data-close>Anuluj</button><button class="btn primary" value="save">Zapisz</button>`;
+  dialog(isNew ? 'Nowy termin' : 'Termin', body, btns, (act, fd) => {
+    if (act === 'delete') { confirmDelete('terminy', r.id, r.nazwa); return false; }
+    store.upsert('terminy', { ...r, ...fd, nazwa: fd.nazwa.trim(), przypomnij: parseNum(fd.przypomnij) ?? 30 });
+    toast(isNew ? 'Dodano termin' : 'Zapisano');
+  });
+  form.querySelectorAll('[data-tpl]').forEach((b) => (b.onclick = () => {
+    const t = SZABLONY_TERMINOW[+b.dataset.tpl];
+    form.elements.nazwa.value = t.nazwa;
+    form.elements.kategoria.value = t.kategoria;
+    form.elements.cykl.value = t.cykl;
+    form.elements.przypomnij.value = t.przypomnij;
+    form.elements.data.focus();
+  }));
+}
+
+function renewTermin(r) {
+  const m = CYKLE[r.cykl]?.m || 0;
+  const body = `<p class="muted" style="margin-top:0">${esc(r.nazwa)}${r.osoba ? ` – ${esc(r.osoba)}` : ''} · dotychczas ${fmtDate(r.data)}</p>
+    <div class="grid2">
+      ${field('Nowa data ważności / kolejny termin', inp('data', m ? addMonths(r.data, m) : '', 'type="date"'))}
+      ${field('Nowy numer (opcjonalnie)', inp('numer', r.numer, 'type="text"'))}
+      <label class="inline wide"><input type="checkbox" name="koniec"> zakończ – nie przypominaj więcej</label>
+    </div>
+    <p class="small muted">Np. nowy dowód: wpisz datę ważności z nowego dokumentu. Przegląd co rok: data podpowiada się sama.</p>`;
+  dialog('Odnowione / załatwione', body,
+    '<button type="button" class="btn" data-close>Anuluj</button><button class="btn primary" value="ok">Zapisz</button>', (act, fd) => {
+      if (!fd.koniec && !fd.data) { toast('Wpisz nową datę albo zaznacz „zakończ”'); return false; }
+      const notka = `${fmtDate(today())}: ${fd.koniec ? 'zakończono' : `odnowiono (poprzednio do ${fmtDate(r.data)})`}`;
+      store.upsert('terminy', { ...r, data: fd.koniec ? r.data : fd.data, numer: fd.numer, aktywny: fd.koniec ? 0 : 1,
+        uwagi: [notka, r.uwagi].filter(Boolean).join('\n') });
+      toast(fd.koniec ? 'Termin zakończony' : `Zapisano nowy termin: ${fmtDate(fd.data)}`, () => store.upsert('terminy', r));
+    });
+}
+
+function grupaArchiwizuj(g) {
+  const n = store.all('platnosci').filter((p) => p.grupa === g).length;
+  confirmBox(`Archiwizować grupę „${g}”?`, `${n} poz. zniknie z list, pulpitu, harmonogramu, przypomnień i kosztu stałego. Historia zapłat i statystyki zostają.
+    Przywrócisz ją w Płatności → Archiwum albo w Ustawieniach.`, 'Archiwizuj', () => {
+    store.ustawOpcje('grupa.arch.' + g, '1');
+    if (ui.grupa === g) ui.grupa = '';
+    toast(`Grupa „${g}” w archiwum`, () => store.ustawOpcje('grupa.arch.' + g, '0'));
+  });
 }
 
 function editShared(w) {
@@ -516,6 +754,7 @@ function doneAgenda(key) {
   const i = agendaItem(key);
   if (!i) return;
   if (i.kind === 'platnosc' || i.kind === 'zadanie') return quickPay(i.ref);
+  if (i.kind === 'termin') return renewTermin(i.ref);
   const r = i.ref;
   if (key.startsWith('us:')) {
     store.upsert('najem', { ...r, zaplaconoUS: today() });
@@ -533,6 +772,7 @@ function openAgenda(key) {
   const i = agendaItem(key);
   if (!i) return;
   if (key.startsWith('p:')) editPayment(i.ref);
+  else if (key.startsWith('t:')) editTermin(i.ref);
   else if (key.startsWith('us:') || key.startsWith('nj:')) editRent(i.ref);
   else editShared(i.ref);
 }
@@ -548,7 +788,7 @@ function importDialog() {
     } catch {
       return toast('To nie jest poprawny plik JSON');
     }
-    const n = ['platnosci', 'wspoldzielone', 'najem', 'najemcy', 'historia'].reduce((s, t) => s + (obj[t]?.length || 0), 0);
+    const n = ['platnosci', 'terminy', 'wspoldzielone', 'najem', 'najemcy', 'historia'].reduce((s, t) => s + (obj[t]?.length || 0), 0);
     if (!n) return toast('Plik nie zawiera danych aplikacji');
     if (store.isEmpty()) {
       store.importJson(obj, 'merge');
@@ -576,12 +816,12 @@ function render() {
     const m = a.dataset.view;
     const ukryj = MODULY[m] && !modulWlaczony(m);
     a.classList.toggle('ukryty', !!ukryj);
-    if (!ukryj && m !== 'harmonogram') widoczne++;
+    if (!ukryj && m !== 'harmonogram' && m !== 'statystyki') widoczne++;
   });
   // na telefonie Harmonogram wchodzi do dolnego menu, gdy jest na niego miejsce
   $('#nav').classList.toggle('z-harm', widoczne < 5);
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === v || (v === 'harmonogram' && a.dataset.view === 'platnosci' && innerWidth < 900)));
-  fab.hidden = !['pulpit', 'platnosci', 'wspoldzielone', 'najem', 'harmonogram'].includes(v) || (v === 'pulpit' && store.isEmpty())
+  fab.hidden = !['pulpit', 'platnosci', 'terminy', 'wspoldzielone', 'najem', 'harmonogram'].includes(v) || (v === 'pulpit' && store.isEmpty())
     || (MODULY[v] && !modulWlaczony(v));
   const y = scrollY;
   view.innerHTML = VIEWS[v]();
@@ -616,6 +856,12 @@ view.addEventListener('click', (e) => {
     case 'add-rent': return editRent(nextRentRow(id || ui.lokal || 'Mieszkanie'));
     case 'add-tenant': return editTenant();
     case 'lokal': ui.lokal = id; return render();
+    case 'edit-tm': return editTermin(store.get('terminy', id));
+    case 'new-t': return editTermin(null, SZABLONY_TERMINOW[+id]);
+    case 'renew-t': return renewTermin(store.get('terminy', id));
+    case 'rok': ui.rok = id; return render();
+    case 'grupa-archiwizuj': return grupaArchiwizuj(id);
+    case 'grupa-przywroc': store.ustawOpcje('grupa.arch.' + id, '0'); return toast(`Przywrócono grupę „${id}”`);
     case 'modul-on': store.ustawOpcje('modul.' + id, '1'); return toast(`Włączono moduł: ${MODULY[id].nazwa}`);
     case 'hide-banner': localStorage.setItem('oplaty.bezBanera', '1'); return render();
     case 'sync': return doSync(true);
@@ -648,6 +894,8 @@ view.addEventListener('change', async (e) => {
     store.ustawOpcje('modul.' + m, t.checked ? '1' : '0');
     toast(t.checked ? `Włączono moduł: ${MODULY[m].nazwa}` : `Wyłączono moduł: ${MODULY[m].nazwa} (dane zachowane w archiwum)`);
   }
+  if (t.id === 'tmAll') { ui.terminyWszystkie = t.checked; render(); }
+  if (t.id === 'logoOn') { store.saveSettings({ logo: t.checked }); render(); }
   if (t.id === 'showOff') { ui.showOff = t.checked; $('#plist').innerHTML = pList(); }
   if (t.id === 'clientId') { store.saveSettings({ clientId: t.value.trim() }); render(); }
   if (t.id === 'autoP') { store.saveSettings({ autoPrzesuwaj: t.checked }); if (t.checked && rollAutomatic()) toast('Przesunięto terminy płatności automatycznych'); }
@@ -665,6 +913,7 @@ view.addEventListener('change', async (e) => {
 fab.addEventListener('click', () => {
   if (ui.current === 'wspoldzielone') return editShared();
   if (ui.current === 'najem') return editRent(nextRentRow(ui.lokal || 'Mieszkanie'));
+  if (ui.current === 'terminy') return editTermin();
   return editPayment();
 });
 
@@ -709,7 +958,8 @@ document.addEventListener('visibilitychange', () => {
 // ---------------------------------------------------------------- powiadomienia i odznaka
 function dueSoon() {
   const n = store.settings.dniPrzypomnienia;
-  return agenda(n).filter((i) => i.kind !== 'info' && !i.auto && i.days <= n);
+  // terminy mają własne okno przypomnienia (agenda dodaje je dopiero w tym oknie)
+  return agenda(n).filter((i) => i.kind !== 'info' && !i.auto && (i.kind === 'termin' || i.days <= n));
 }
 
 function updateBadge() {

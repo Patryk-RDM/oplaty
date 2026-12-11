@@ -7,7 +7,7 @@ export const SCHEMA = {
     sheet: 'Platnosci',
     cols: [['id', 's'], ['grupa', 's'], ['nazwa', 's'], ['typ', 's'], ['kwota', 'n'], ['termin', 'd'], ['cykl', 's'],
       ['sposob', 's'], ['konto', 's'], ['odbiorca', 's'], ['rachunek', 's'], ['uwagi', 's'], ['koniec', 'd'],
-      ['aktywna', 'i'], ['zm', 's'], ['usuniety', 'i']],
+      ['aktywna', 'i'], ['strona', 's'], ['zm', 's'], ['usuniety', 'i']],
   },
   historia: {
     sheet: 'Historia',
@@ -24,6 +24,12 @@ export const SCHEMA = {
     cols: [['id', 's'], ['lokal', 's'], ['okres', 'm'], ['czynsz', 'n'], ['garaz', 'n'], ['wspolnota', 'n'], ['prad', 'n'],
       ['internet', 'n'], ['terminPlatnosci', 'd'], ['zaplacono', 'd'], ['podatek', 'n'], ['terminUS', 'd'],
       ['zaplaconoUS', 'd'], ['uwagi', 's'], ['zm', 's'], ['usuniety', 'i']],
+  },
+  terminy: {
+    // terminy niebędące płatnościami: ważność dokumentów, przeglądy, OC, gwarancje, badania
+    sheet: 'Terminy',
+    cols: [['id', 's'], ['nazwa', 's'], ['kategoria', 's'], ['osoba', 's'], ['data', 'd'], ['cykl', 's'],
+      ['przypomnij', 'n'], ['numer', 's'], ['uwagi', 's'], ['aktywny', 'i'], ['zm', 's'], ['usuniety', 'i']],
   },
   ustawienia: {
     // ustawienia wspólne dla wszystkich urządzeń (np. które moduły są włączone)
@@ -52,7 +58,7 @@ export function normalize(table, rec) {
     if (t === 'n') v = parseNum(v);
     else if (t === 'd') v = parseDate(v);
     else if (t === 'm') v = parseMonth(v);
-    else if (t === 'i') v = v === '' || v === null || v === undefined ? (k === 'aktywna' ? 1 : 0) : Number(v) || 0;
+    else if (t === 'i') v = v === '' || v === null || v === undefined ? (k === 'aktywna' || k === 'aktywny' ? 1 : 0) : Number(v) || 0;
     else v = v === null || v === undefined ? '' : String(v);
     out[k] = v;
   }
