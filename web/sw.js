@@ -18,7 +18,8 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // Google API – zawsze bezpośrednio
   if (/\/(wersja\.json|oplaty\.apk)$/.test(url.pathname)) return;
   e.respondWith(
-    fetch(e.request).then((res) => {
+    // no-cache = zawsze pytaj serwer, czy plik się zmienił (bez tego przeglądarka trzyma starą wersję do 10 min po wdrożeniu)
+    fetch(e.request, { cache: 'no-cache' }).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
       return res;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('index.html')))

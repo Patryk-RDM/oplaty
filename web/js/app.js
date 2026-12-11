@@ -563,6 +563,7 @@ function editPayment(p) {
     ${field('Rodzaj', sel('typ', p.typ, [['oplata', 'opłata'], ['zadanie', 'zadanie (bez kwoty)']]))}
     ${field('Kwota [zł]', inp('kwota', p.kwota ?? '', 'type="text" inputmode="decimal" placeholder="zmienna"'))}
     ${field('Najbliższy termin', inp('termin', p.termin, 'type="date"'))}
+    <label class="inline wide zwrot-pole"><input type="checkbox" name="zwrot" ${p.zwrot ? 'checked' : ''}> <span><b>Zwracane przez firmę</b> <span class="muted small">– nie liczy się do statystyk ani kosztu stałego; termin i przypomnienia zostają</span></span></label>
     ${field('Powtarzanie', sel('cykl', p.cykl, Object.entries(CYKLE).map(([k, v]) => [k, v.label])))}
     ${field('Powtarzaj do (opcjonalnie)', inp('koniec', p.koniec, 'type="date"'))}
     ${field('Sposób płatności', sel('sposob', p.sposob, [['reczna', 'ręczna'], ['auto', 'automatyczna']]))}
@@ -572,7 +573,6 @@ function editPayment(p) {
     ${field('Strona firmy (do ikonki)', inp('strona', p.strona, `type="text" placeholder="${esc(stronaFirmy({ ...p, strona: '' }) || 'np. netflix.com')}" autocapitalize="off"`), 'wide')}
     ${field('Uwagi', `<textarea name="uwagi">${esc(p.uwagi)}</textarea>`, 'wide')}
     <label class="inline wide"><input type="checkbox" name="aktywna" ${p.aktywna ? 'checked' : ''}> aktywna</label>
-    <label class="inline wide"><input type="checkbox" name="zwrot" ${p.zwrot ? 'checked' : ''}> zwracane przez firmę – nie licz do statystyk ani kosztu stałego (termin i przypomnienia zostają)</label>
     <p class="small muted wide" style="margin:0">Puste pole kwoty = kwota zmienna (np. karta kredytowa, prąd) – podasz ją przy zapłacie, a prognozy użyją średniej. Strona firmy: puste = odgadnięta z nazwy, „-” = bez ikonki.</p>
   </div>
   ${hist.length ? `<div class="section"><h2>Historia (${hist.length})</h2></div><div class="table-wrap"><table class="t"><thead><tr><th>Termin</th><th>Zapłacono</th><th>Kwota</th><th></th></tr></thead>
@@ -1028,7 +1028,18 @@ async function notifyDue(force = false) {
 
 // ---------------------------------------------------------------- start
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+  // nowa wersja aplikacji przejmuje stronę → przeładuj raz, żeby od razu działała (nie przy pierwszej instalacji)
+  const mialKontroler = !!navigator.serviceWorker.controller;
+  let przeladowano = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!mialKontroler || przeladowano) return;
+    przeladowano = true;
+    if (dlg.open) toast('Dostępna nowa wersja aplikacji – zamknij okno, a odświeży się sama');
+    else location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then((reg) => document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); }))
+    .catch((e) => console.warn('SW', e));
 }
 window.addEventListener('hashchange', route);
 const rolled = rollAutomatic();
